@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 740" width="1120" height="740" role="img" aria-labelledby="title desc">
+  <title id="title">GK21 板端实测电压定位图</title>
+  <desc id="desc">正面视角。DO2 为 12 V，右上接线座原标 12 V IN，右上侧小座 3 V，右下侧四针座 2 V，底部 LED 口 3.7 V，出纸电机口 6 V。供电方向及测量针脚待核。</desc>
+  <style>
+    text {font-family: "Noto Sans CJK SC","Microsoft YaHei",sans-serif;fill:#183747;font-size:20px}
+    .heading {font-weight:700;font-size:30px}
+    .note {font-size:17px;fill:#546976}
+    .chip {font-weight:700;fill:#e2f4ec;letter-spacing:1px;font-size:19px}
+    .body {fill:#185c51;stroke:#103f3b;stroke-width:3}
+    .skt {fill:#fff7e9;stroke:#deceb5;stroke-width:3}
+    .ins {fill:#d6e4dd;font-size:16px}
+    .name {font-size:19px;font-weight:600}
+    .volt {font-size:26px;font-weight:700;fill:#006c60}
+    .line {stroke:#298378;stroke-width:2.5;fill:none}
+    .warn {fill:#954310}
+    .hole {stroke:#cfbe89;stroke-width:5;fill:#f4f7f6}
+  </style>
+  <rect width="1120" height="740" rx="16" fill="#f4f7f6"/>
+  <text class="heading" x="38" y="48">GK21　板端实测电压</text>
+  <text class="note" x="1080" y="45" text-anchor="end">正面定位示意　 /　2026-12-23</text>
+  <path d="M38 71H1082" stroke="#c1d0ce" stroke-width="2"/>
+  <rect class="body" x="129" y="190" width="735" height="338" rx="20"/>
+  <g class="hole">
+    <circle cx="155" cy="216" r="10"/><circle cx="838" cy="216" r="10"/>
+    <circle cx="155" cy="501" r="10"/><circle cx="838" cy="501" r="10"/>
+  </g>
+  <rect x="162" y="302" width="145" height="99" rx="5" fill="#a5b7b5"/>
+  <rect x="178" y="313" width="97" height="76" rx="3" fill="#d1dbd9"/>
+  <text x="226" y="358" text-anchor="middle" font-weight="700">SIM</text>
+  <rect x="379" y="276" width="226" height="154" rx="7" fill="#c3d3d1" stroke="#9aacaa" stroke-width="5"/>
+  <text x="492" y="360" text-anchor="middle" font-weight="700">Air724UG-NFM</text>
+  <text class="chip" x="625" y="364">工科物联</text>
+  <text class="ins" x="625" y="391">GK21.5PTM_rev0.3</text>
+  <g class="skt">
+    <rect x="279" y="172" width="76" height="44" rx="5"/>
+    <rect x="650" y="172" width="64" height="44" rx="5"/>
+    <rect x="738" y="172" width="64" height="44" rx="5"/>
+    <rect x="834" y="242" width="45" height="54" rx="4"/>
+    <rect x="834" y="315" width="45" height="82" rx="4"/>
+    <rect x="834" y="414" width="45" height="64" rx="4"/>
+    <rect x="271" y="500" width="128" height="45" rx="5"/>
+    <rect x="447" y="500" width="61" height="45" rx="5"/>
+    <rect x="543" y="500" width="61" height="45" rx="5"/>
+    <rect x="657" y="500" width="149" height="45" rx="5"/>
+  </g>
+  <g fill="#677776">
+    <circle cx="300" cy="194" r="6"/><circle cx="334" cy="194" r="6"/>
+    <circle cx="670" cy="194" r="6"/><circle cx="694" cy="194" r="6"/>
+    <circle cx="287" cy="522" r="5"/><circle cx="315" cy="522" r="5"/>
+    <circle cx="355" cy="522" r="5"/><circle cx="383" cy="522" r="5"/>
+  </g>
+  <path d="M335 502V544" stroke="#9eabac" stroke-width="2"/>
+  <rect x="744" y="175" width="52" height="35" rx="4" fill="#485758"/>
+  <path d="M757 190V157" stroke="#242d32" stroke-width="10"/>
+  <path d="M779 190V157" stroke="#c33c37" stroke-width="10"/>
+  <text class="chip" x="368" y="222">DO2</text>
+  <text class="ins" x="289" y="243">−　 +</text>
+  <text class="ins" x="642" y="242">电源输入</text>
+  <text class="ins" x="753" y="242">输出</text>
+  <text class="ins" x="737" y="288">纸巾余量</text>
+  <text class="ins" x="764" y="432">GND</text>
+  <text class="ins" x="776" y="452">RX</text>
+  <text class="ins" x="776" y="472">TX</text>
+  <text class="ins" x="283" y="485">出纸</text>
+  <text class="ins" x="352" y="485">仓门</text>
+  <text class="ins" x="686" y="485">LED 接口</text>
+  <g class="line">
+    <path d="M317 169V124H273"/><path d="M881 269H924"/>
+    <path d="M881 446H924"/><path d="M303 548V599H260"/>
+    <path d="M732 548V599H683"/>
+  </g>
+  <g text-anchor="end">
+    <text class="name" x="251" y="115">A　DO2</text>
+    <text class="volt" x="251" y="148">12 V</text>
+    <text class="name" x="238" y="589">F　出纸电机</text>
+    <text class="volt" x="238" y="622">6 V</text>
+    <text class="name" x="661" y="589">E　LED 接口</text>
+    <text class="volt" x="661" y="622">3.7 V</text>
+  </g>
+  <text class="name" x="768" y="107" text-anchor="middle">B　右上接线座</text>
+  <text class="volt warn" x="768" y="141" text-anchor="middle">12 V IN *</text>
+  <text class="name" x="943" y="260">C　上方小座</text>
+  <text class="volt" x="943" y="295">3 V</text>
+  <text class="name" x="943" y="437">D　下方 4P</text>
+  <text class="volt" x="943" y="472">2 V</text>
+  <rect x="38" y="648" width="1044" height="66" rx="10" fill="#f8e9d6"/>
+  <text class="warn" x="58" y="689" font-size="18">* 右座按照片保留 IN 标注。左座旁印有「电源输入」，右座附近可见「输出」，两座方向待核对。</text>
+</svg>

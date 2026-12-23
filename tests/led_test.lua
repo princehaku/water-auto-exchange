@@ -3,12 +3,16 @@ local root = arg[1] or "."
 local output = print
 local gpio = {0, 1, 2, 3, 4, 24, 25, 26, 27, 28}
 local physical = {41, 58, 40, 39, 57, 27, 29, 30, 25, 26}
+local find = {20, 21, 14, 15, 26, 25}
+local fixed = "V_GLOBAL_1V8"
 local steps = {VLCD = 2, VMMC = 13, IB0 = 1}
 local rail = {}
 for _, pin in ipairs(gpio) do rail[pin] = pin <= 4 and "VLCD" or "VMMC" end
 
+for i = 1, 4 do rail[find[i]] = fixed end
+
 local function power_up(fault, at)
-    local f = {now = 0, setups = 0, writes = 0, timers = 0, switches = 0, lcd = true}
+    local f = {now = 0, setups = 0, writes = 0, timers = 0, switches = 0, uart_closes = 0}
     function f.inject(kind, point) fault, at = kind, point end
     -- Keep failures observable even if the firmware catches an exception.
     local function check(ok)
@@ -38,20 +42,24 @@ local function power_up(fault, at)
     end}
     if fault ~= "missing" then pmd.LDO_VBACKLIGHT_R = "IB0" end
     pmd.LDO_VBACKLIGHT_G, pmd.LDO_VBACKLIGHT_B, pmd.LDO_VBACKLIGHT_W = "IB1", "IB2", "IB3"
+    function f.powered(pin)
+        return rail[pin] == (f.power or fixed)
+    end
     pio = {pin = {
         setval = function(value, pin)
-            check(f.power and rail[pin] == f.power and pin == f.pin and (value == 0 or value == 1))
+            check(f.powered(pin) and pin == f.pin and (value == 0 or value == 1))
             f.writes, f.level = f.writes + 1, value
         end,
         close = function(pin)
-            check(f.power and rail[pin] == f.power and pin == f.pin and f.level == 0)
+            check(f.powered(pin) and pin == f.pin and f.level == 0)
             if fault == "close" and f.setups == at then f.close_failed = true; return false end
             f.pin = nil
         end
     }}
     for i = 0, 31 do pio["P0_" .. i] = i end
     package.loaded.pins = {setup = function(pin, initial)
-        check(not f.pin and initial == 0 and f.power and rail[pin] == f.power)
+        check(not f.pin and initial == 0 and f.powered(pin))
+        if pin == 20 or pin == 21 then check(f.uart_ready) end
         f.setups, f.pin, f.level = f.setups + 1, pin, nil
         if fault == "setup" and f.setups == at then return nil end
         return function() end
@@ -69,7 +77,13 @@ local function power_up(fault, at)
     }
     package.loaded.log = {openTrace = function() end}
     print = function() end
-    uart = {USB = 0x81, setup = function(port) assert(port == uart.USB) end,
+    uart = {USB = 0x81, setup = function(port) check(port == uart.USB) end,
+        close = function(port)
+            check(port == 2)
+            f.uart_closes = f.uart_closes + 1
+            if fault == "uart" then return false end
+            f.uart_ready = true
+        end,
         on = function(port, event, fn)
             assert(port == uart.USB and event == "receive")
             f.send = function(s) f.input = s; fn(); return f.line end
@@ -88,7 +102,7 @@ local function power_up(fault, at)
     function f.check_stopped(state)
         local writes, timers, setups, switches = f.writes, f.timers, f.setups, f.switches
         if f.callback then f.callback() end -- deliberately deliver a cancelled callback
-        f.send("PIN 0\r\nSCAN\nVMMC ON\nVMMC OFF\nVMMC AUTO\nIB0 ON\nVLCD ON\nLCD AUTO\n")
+        f.send("PIN 0\r\nSCAN\nFIND\nVMMC ON\nVMMC OFF\nVMMC AUTO\nIB0 ON\nVLCD ON\nLCD AUTO\n")
         local line = f.send("STATUS\n")
         assert(line:find("state=" .. state) and not f.invalid)
         assert(f.writes == writes and f.timers == timers and f.setups == setups)
@@ -121,7 +135,7 @@ end
 local function check_supply(domain, on, auto)
     local line = f.send("STATUS\n")
     assert(line == "OK STATUS " .. f.report .. "\r\n")
-    assert(line:find("version=1.4.0 state=RUNNING", 1, true) and line:find("mode=" .. domain) and line:find("domain=" .. domain))
+    assert(line:find("version=1.5.0 state=RUNNING", 1, true) and line:find("mode=" .. domain) and line:find("domain=" .. domain))
     assert(line:find("gpio=none") and line:find(on and "phase=ON" or "phase=OFF"))
     assert(f.power == (on and domain or nil) and not f.invalid and f.active == auto)
     assert(line:find(auto and "hold_ms=3000" or "hold_ms=0"))
@@ -129,17 +143,19 @@ local function check_supply(domain, on, auto)
 end
 
 f = power_up("missing")
-check_supply("VLCD", true, true)
+assert(f.pin == 20 and f.level == 1 and f.report:find("mode=FIND"))
 for _, cmd in ipairs({"IB0 ON", "IB0 OFF", "IB0 AUTO", "LCD ON", "LCD OFF", "LCD AUTO"}) do
-    assert(f.send(cmd .. "\n"):match("^ERROR") and f.power == "VLCD")
+    assert(f.send(cmd .. "\n"):match("^ERROR") and f.pin == 20 and f.switches == 0)
 end
+switch("VLCD AUTO")
+check_supply("VLCD", true, true)
 f.tick()
 check_supply("VLCD", false, true)
-assert(not f.IB0 and not f.VMMC and f.setups == 0)
+assert(not f.IB0 and not f.VMMC and f.setups == 1)
 
 for _, domain in ipairs({"LCD", "VLCD", "IB0", "VMMC"}) do
     f = power_up()
-    if domain ~= "LCD" then switch(domain .. " AUTO") end
+    switch(domain .. " AUTO")
     for i = 0, 6 do
         if i > 0 then f.tick() end
         local line = check_supply(domain, i % 2 == 0, true)
@@ -155,17 +171,17 @@ for _, domain in ipairs({"LCD", "VLCD", "IB0", "VMMC"}) do
     check_supply(domain, false, true)
     assert(f.send("STOP\n"):match("^OK STOP"))
     f.check_stopped("STOPPED")
-    assert(f.setups == 0 and f.writes == 0 and (domain == "VMMC" or not f.VMMC))
+    assert(f.setups == 1 and not f.pin and (domain == "VMMC" or not f.VMMC))
 end
 
 for _, domain in ipairs({"VLCD", "IB0", "VMMC"}) do
     for _, fault in ipairs({"timer", "on", "off"}) do
-        local timer_id = domain == "VMMC" and 2 or 1
-        f = power_up(fault, fault == "timer" and timer_id or domain)
-        if domain == "VMMC" then f.send("VMMC AUTO\n") end
+        f = power_up(fault, fault == "timer" and 2 or domain)
+        f.lcd = domain ~= "VMMC"
+        f.send(domain == "VMMC" and "VMMC AUTO\n" or "LCD AUTO\n")
         if fault == "off" then f.tick() end
         f.check_stopped("ERROR")
-        assert(f.setups == 0)
+        assert(f.setups == 1)
         if fault == "off" then
             f.inject(nil)
             local count = f.switches
@@ -184,35 +200,53 @@ f.send("VMMC ON\n")
 f.check_stopped("ERROR")
 assert(f.power == "IB0")
 
--- Enter GPIO scan after a healthy LCD startup. Keep timer IDs unique.
+-- Count GPIO setup failures relative to SCAN. Keep timer IDs unique.
 local function boot(fault, at)
     local scan = power_up()
-    scan.lcd = false
+    scan.setups = 0
     if fault == "timer" then at = at + scan.timers end
     scan.inject(fault, at)
     scan.send("SCAN\n")
     return scan
 end
-f = boot()
-local initial_switches = f.switches
-local phases = 2 * #gpio
-for i = 0, 2 * phases do
-    if i > 0 then f.tick() end
-    local index, level = math.floor(i / 2) % #gpio + 1, 1 - i % 2
-    assert(f.now == i * 3000 and f.pin == gpio[index] and f.level == level and not f.invalid)
-    local report = assert(f.report)
-    local values = {}
-    for k, v in report:gmatch("([%w_]+)=(%S+)") do values[k] = v end
-    assert(f.switches == initial_switches + 2 * math.floor(i / 10))
-    assert(f.power == rail[gpio[index]] and values.domain == f.power)
-    assert(values.project == "gk21_led_test" and values.version == "1.4.0" and values.state == "RUNNING")
-    assert(tonumber(values.gpio) == gpio[index] and tonumber(values.physical) == physical[index])
-    assert(values.phase == (level == 1 and "HIGH" or "LOW") and values.hold_ms == "3000")
-    assert(values.index == index .. "/10" and tonumber(values.cycle) == math.floor(i / phases) + 1)
-    assert(values.mode == "SCAN" and values.group == math.ceil(index / 2) .. "/5")
-    f.send("STA")
-    assert(f.send("TUS\r\n") == "OK STATUS " .. report .. "\r\n")
+local function check_scan(mode, pins, pads)
+    local initial_switches, start = f.switches, f.now
+    local phases = 2 * #pins
+    for i = 0, 2 * phases do
+        if i > 0 then f.tick() end
+        local index, level = math.floor(i / 2) % #pins + 1, 1 - i % 2
+        local pin = pins[index]
+        local released = mode == "FIND" and index > 2 and level == 0
+        local values = {}
+        for k, v in f.report:gmatch("([%w_]+)=(%S+)") do values[k] = v end
+        assert(f.now == start + i * 3000 and f.level == level and not f.invalid)
+        assert((released and not f.pin) or (not released and f.pin == pin))
+        if mode == "FIND" then
+            local expected = 2 * math.floor(i / phases) + (index > 4 and 1 or 0)
+            assert(f.switches == initial_switches + expected and f.uart_closes == 1)
+        else
+            assert(f.switches == initial_switches + 2 * math.floor(i / 10))
+        end
+        assert(f.powered(pin) and values.domain == rail[pin])
+        assert(values.project == "gk21_led_test" and values.version == "1.5.0" and values.state == "RUNNING")
+        assert(tonumber(values.gpio) == pin and tonumber(values.physical) == pads[index])
+        assert(values.phase == (released and "RELEASED" or level == 1 and "HIGH" or "LOW") and values.hold_ms == "3000")
+        assert(values.index == index .. "/" .. #pins and tonumber(values.cycle) == math.floor(i / phases) + 1)
+        assert(values.mode == mode and values.group == math.ceil(index / 2) .. "/" .. (#pins / 2))
+        f.send("STA")
+        assert(f.send("TUS\r\n") == "OK STATUS " .. f.report .. "\r\n")
+    end
 end
+
+f = power_up("uart")
+assert(f.uart_closes == 1 and f.setups == 0 and f.switches == 0)
+f.check_stopped("ERROR")
+f = power_up()
+assert(f.switches == 0)
+check_scan("FIND", find, {3, 4, 32, 31, 30, 29})
+switch("SCAN")
+check_scan("SCAN", gpio, physical)
+local phases = 2 * #gpio
 local writes, switches = f.writes, f.switches
 local rejected = {"START", "FILL", "DRAIN", "PROBE", "RESET", "PIN 00", "PIN 0x", "PIN 000000000000x",
     "IB1 ON", "IB2 AUTO", "IB3 OFF", "IB0 15", "FLASHIB ON"}
@@ -223,16 +257,18 @@ for _, cmd in ipairs(rejected) do
     assert(f.send(cmd .. "\n"):match("^ERROR") and f.writes == writes and f.switches == switches and not f.invalid)
 end
 
-for _, pin in ipairs(gpio) do
+for pin in pairs(rail) do
     switch("PIN " .. pin)
     local start, switches = f.now, f.switches
     for i = 0, 4 do
         if i > 0 then f.tick() end
-        assert(f.switches == switches and f.power == rail[pin])
+        assert(f.switches == switches and f.powered(pin))
         assert(f.pin == pin and f.level == 1 - i % 2 and f.now == start + 3000 * i)
         assert(f.send("STATUS\n"):find("gpio=" .. pin .. " .*hold_ms=3000 .*mode=PIN"))
     end
 end
+switch("FIND")
+assert(f.pin == 20 and f.level == 1 and not f.power and f.uart_closes == 1)
 switch("SCAN")
 local start = f.now
 f.advance(phases)
@@ -252,34 +288,39 @@ f.check_stopped("ERROR")
 f.send("STOP\n")
 assert(not f.invalid) -- never touch a released rail after a failed GPIO close
 
-for i = 1, phases do
-    f = boot()
-    f.advance(i - 1)
-    f.send("ST")
-    assert(f.send("OP\r\n"):match("^OK STOP"))
-    f.check_stopped("STOPPED")
-    f = boot("timer", i)
-    f.advance(i - 1)
-    f.check_stopped("ERROR")
+local function check_failures(start_scan, pins)
+    for i = 1, 2 * #pins do
+        f = start_scan()
+        f.advance(i - 1)
+        f.send("ST")
+        assert(f.send("OP\r\n"):match("^OK STOP"))
+        f.check_stopped("STOPPED")
+        f = start_scan("timer", i)
+        f.advance(i - 1)
+        f.check_stopped("ERROR")
+    end
+    for i = 1, #pins do
+        local close_tick = 2 * i - (pins == find and i > 2 and 1 or 0)
+        for _, fault in ipairs({"close", "setup"}) do
+            f = start_scan(fault, i)
+            f.advance(fault == "close" and close_tick or 2 * (i - 1))
+            assert(f.setups == i)
+            f.check_stopped("ERROR")
+        end
+    end
 end
-for i = 1, #gpio do
-    for _, fault in ipairs({"close", "setup"}) do
-        f = boot(fault, i)
-        f.advance(fault == "close" and 2 * i or 2 * (i - 1))
-        assert(f.setups == i)
+check_failures(power_up, find)
+check_failures(boot, gpio)
+local function check_rail(start_scan, domain, first, last)
+    for _, fault in ipairs({"on", "off"}) do
+        local count = fault == "on" and first - 1 or last
+        f = start_scan(fault, domain)
+        f.advance(count * 2)
+        assert(f.setups == count)
         f.check_stopped("ERROR")
     end
 end
-for _, domain in ipairs({"VLCD", "VMMC"}) do
-    local prior = domain == "VLCD" and 0 or 5
-    f = boot("on", domain)
-    f.advance(prior * 2)
-    assert(f.setups == prior)
-    f.check_stopped("ERROR")
-    f = boot()
-    f.inject("off", domain)
-    f.advance((prior + 5) * 2)
-    assert(f.setups == prior + 5)
-    f.check_stopped("ERROR")
-end
-output("LED test passed: LCD sequencing, VLCD fallback, IB0/VMMC, scan, PIN, STOP, stale callbacks and failures")
+check_rail(power_up, "VMMC", 5, 6)
+check_rail(boot, "VLCD", 1, 5)
+check_rail(boot, "VMMC", 6, 10)
+output("LED test passed: FIND, UART2, LOW/release, SCAN, PIN, LCD/IB0/VMMC, STOP and failures")

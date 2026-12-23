@@ -1,6 +1,6 @@
 -- Standalone Air724UG test. Do not load the water controller or netLed here.
 PROJECT = "gk21_led_test"
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 
 local sys = require "sys"
 local log = require "log"
@@ -16,18 +16,30 @@ local mmc = {name="VMMC", step=13}
 local ib0 = {name="IB0", step=1}
 local display = {name="LCD", channels={lcd, ib0}}
 local direct = {LCD=display, VLCD=lcd, IB0=ib0, VMMC=mmc}
-local candidates = {
+local scan = {
     {gpio=0, physical=41, rail=lcd},  {gpio=1, physical=58, rail=lcd},
     {gpio=2, physical=40, rail=lcd},  {gpio=3, physical=39, rail=lcd},
     {gpio=4, physical=57, rail=lcd},  {gpio=24, physical=27, rail=mmc},
     {gpio=25, physical=29, rail=mmc}, {gpio=26, physical=30, rail=mmc},
     {gpio=27, physical=25, rail=mmc}, {gpio=28, physical=26, rail=mmc}
 }
+-- Fixed 1.8 V needs no LDO calls. On this bench UART2 is unused, USB stays open.
+local v18 = {name="V_GLOBAL_1V8", channels={}}
+local find = {
+    {gpio=20, physical=3, rail=v18, uart2=true},
+    {gpio=21, physical=4, rail=v18, uart2=true},
+    -- Four possible traces near the bottom edge; mapping to the header is unknown.
+    {gpio=14, physical=32, rail=v18, release_low=true},
+    {gpio=15, physical=31, rail=v18, release_low=true},
+    {gpio=26, physical=30, rail=mmc, release_low=true},
+    {gpio=25, physical=29, rail=mmc, release_low=true}
+}
+local sequences = {SCAN=scan, FIND=find}
 local hold_ms = 3000
--- No display bus commands or GPIO writes in the power-only test.
-local state, mode = "STOPPED", "LCD"
-local index, cycle = 1, 0
+local state, mode, candidates = "STOPPED", "FIND", find
+local index, cycle = 1, 1
 local pin, level, timer, rail, fixed
+local uart2_closed, released_phase = false, false
 local active = {}
 
 local function report(line)
@@ -42,12 +54,13 @@ local function status()
         return string.format("project=%s version=%s state=%s mode=%s phase=%s hold_ms=%d gpio=none domain=%s cycle=%d",
             PROJECT, VERSION, state, mode, phase, duration, mode, cycle)
     end
-    local phase = level == 1 and "HIGH" or level == 0 and "LOW" or "UNKNOWN"
+    local phase = released_phase and "RELEASED" or level == 1 and "HIGH" or level == 0 and "LOW" or "UNKNOWN"
     local item = candidates[index]
+    local selected = pin or released_phase
     return string.format("project=%s version=%s state=%s gpio=%s physical=%s phase=%s hold_ms=%d"
         .. " group=%d/%d index=%d/%d cycle=%d mode=%s domain=%s",
-        PROJECT, VERSION, state, pin and item.gpio or "none", pin and item.physical or "none",
-        phase, hold_ms, math.ceil(index/2), #candidates/2, index, #candidates, cycle, mode,
+        PROJECT, VERSION, state, selected and item.gpio or "none", selected and item.physical or "none",
+        phase, hold_ms, math.ceil(index/2), math.ceil(#candidates/2), index, #candidates, cycle, mode,
         rail and rail.name or "none")
 end
 
@@ -96,6 +109,7 @@ end
 
 local function stop()
     state = "STOPPED"
+    released_phase = false
     local cancelled = cancel_timer()
     local released = release()
     local off = power_off()
@@ -113,17 +127,29 @@ local function guarded(fn)
 end
 
 local function advance_gpio()
-    if level == 0 and mode == "SCAN" then
+    if released_phase or (level == 0 and mode ~= "PIN") then
         assert(release(), "GPIO release failed")
+        released_phase = false
         index = index % #candidates + 1
         if index == 1 then cycle = cycle + 1 end
     elseif level == 0 then
         cycle = cycle + 1
     end
+    local item = candidates[index]
     if not pin then
-        select_rail(candidates[index].rail)
-        pin = candidates[index].gpio
+        if item.uart2 and not uart2_closed then
+            assert(uart.close(2) ~= false, "UART2 close failed")
+            uart2_closed = true
+        end
+        select_rail(item.rail)
+        pin = item.gpio
         assert(type(pins.setup(pin, 0)) == "function", "GPIO setup failed")
+    end
+    if level == 1 and mode == "FIND" and item.release_low then
+        -- Compare an actual release with the sustained LOW used in earlier scans.
+        assert(release(), "GPIO release failed")
+        released_phase = true
+        return
     end
     local next_level = level == 1 and 0 or 1
     level = nil
@@ -176,14 +202,18 @@ local function command(cmd)
         advance()
         return report("OK " .. cmd)
     end
-    local target
-    for i, item in ipairs(candidates) do
-        if cmd == "PIN " .. item.gpio then target = i end
+    local list = sequences[cmd]
+    if not list then
+        for _, sequence in ipairs({scan, find}) do
+            for _, item in ipairs(sequence) do
+                if cmd == "PIN " .. item.gpio then list = {item} end
+            end
+        end
     end
-    if not target and cmd ~= "SCAN" then return report("ERROR invalid or unavailable command") end
+    if not list then return report("ERROR invalid or unavailable command") end
     if not stop() then return report("ERROR mode_change cleanup_failed") end
     fixed = nil
-    mode, index, cycle = target and "PIN" or "SCAN", target or 1, 1
+    mode, candidates, index, cycle = sequences[cmd] and cmd or "PIN", list, 1, 1
     state = "RUNNING"
     advance()
     report("OK " .. cmd)
@@ -214,8 +244,7 @@ guarded(function()
     ib0.id = pmd.LDO_VBACKLIGHT_R
     if not ib0.id or ib0.id == lcd.id or ib0.id == mmc.id then
         direct.LCD, direct.IB0 = nil, nil
-        mode = "VLCD"
-        print("LED IB0 unavailable; testing VLCD only")
+        print("LED IB0 unavailable; LCD and IB0 disabled")
     end
     assert(uart.USB == 0x81, "USB unavailable")
     assert(uart.setup(uart.USB, 0, 0, uart.PAR_NONE, uart.STOP_1) ~= false, "USB setup failed")

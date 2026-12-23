@@ -276,19 +276,17 @@ def _capsule(width, height, layers):
     return trimesh.Trimesh(np.vstack(loops), np.vstack(faces), process=False)
 
 
-def _ear():
-    """Right-hand end of a 36 x 8.2 flange with an open 2.6 mm screw hole."""
+def _ear(seam, radius, screw_x, hole_d):
+    """Round end of the trial flange with an approximately 1 mm screw hole."""
     arc = np.linspace(-np.pi / 2, np.pi / 2, 25)
     outer = np.vstack(
         (
-            np.column_stack((13.9 + 4.1 * np.cos(arc), 4.1 * np.sin(arc))),
-            [[12.4, 4.1], [10.8, 4.1]],
-            np.column_stack((np.full(11, 10.8), np.linspace(3.5, -3.5, 11))),
-            [[10.8, -4.1], [12.4, -4.1]],
+            np.column_stack((seam + radius * np.cos(arc), radius * np.sin(arc))),
+            np.column_stack((np.full(15, seam), np.linspace(radius, -radius, 17)[1:-1])),
         )
     )
-    radii = outer - (15.0, 0.0)
-    hole = (15.0, 0.0) + 1.30 * radii / np.linalg.norm(radii, axis=1)[:, None]
+    radii = outer - (screw_x, 0.0)
+    hole = (screw_x, 0.0) + hole_d / 2 * radii / np.linalg.norm(radii, axis=1)[:, None]
     loops = [(outer, 0.0), (outer, 1.6), (hole, 1.6), (hole, 0.0)]
     vertices = [np.column_stack((xy, np.full(len(xy), z))) for xy, z in loops]
     n = len(outer)
@@ -298,38 +296,50 @@ def _ear():
     return trimesh.Trimesh(np.vstack(vertices), np.vstack(faces), process=False)
 
 
-def _magnetic(add, pogo):
-    """Two magnets, three gold contacts and two mounting ears, as pictured."""
+CONTACT_PITCH = 2.25  # Illustrative only. Keep pins, sleeves and wires aligned.
+
+
+def _magnetic(add, pogo, mag, wall):
+    """Ear pitch and holes are approximate. All remaining dimensions are illustrative."""
+    width, height = mag["trial_flange"]
+    seam = (width - height) / 2
+    screw_x = mag["nominal_pitch"] / 2
+    ear = _ear(seam, height / 2, screw_x, mag["ear_hole_estimate"])
+    nut_r = mag["nut_envelope"] / 2
     add(
         "black",
-        _box((21.6, 8.2, 1.6), (0, 0, 0.8)),
-        _ear(),
-        _ear().apply_transform(np.diag([-1.0, -1.0, 1.0, 1.0])),
+        _box((2 * seam, height, 1.6), (0, 0, 0.8)),
+        ear,
+        ear.copy().apply_transform(np.diag([-1.0, -1.0, 1.0, 1.0])),
     )
-    add("rubber", _capsule(18.0, 6.6, [(-5.3, 0.35), (-4.95, 0.0), (0.0, 0.0)]))
-    add("black", _capsule(24.3, 7.93, [(1.6, 0.08), (1.85, 0.0), (5.73, 0.0), (6.0, 0.26)]))
+    add("rubber", _capsule(*mag["trial_back"], [(-5.3, 0.35), (-4.95, 0.0), (0.0, 0.0)]))
+    add("black", _capsule(14.4, 5.2, [(1.6, 0.08), (1.85, 0.0), (5.73, 0.0), (6.0, 0.26)]))
     for side in (-1, 1):
-        x = side * 8.52
-        add("steel", _tube(2.61, 6.0, 6.06, x))
-        add("silver", _solid([(2.41, 6.06), (2.31, 6.145)], x))
+        x = side * 5.15
+        add("steel", _tube(1.55, 6.0, 6.06, x))
+        add("silver", _solid([(1.43, 6.06), (1.33, 6.145)], x))
         if not pogo:
-            x = side * 15.0
+            x = side * screw_x
             # Short visual screws and rear nuts, not a specified screw length.
             add(
                 "steel",
-                _tube(1.04, -6.3, 1.6, x),
-                _turn([(2.45, -5.9), (2.45, -4.0), (1.08, -4.0), (1.08, -5.9)], x, sections=6),
+                _tube(0.45, -wall - 1.8, 1.6, x),
+                _turn(
+                    [(nut_r, -wall - 1.4), (nut_r, -wall), (0.55, -wall), (0.55, -wall - 1.4)],
+                    x,
+                    sections=6,
+                ),
             )
-            add("silver", _solid([(2.15, 1.6), (2.15, 2.31), (1.88, 2.65), (1.44, 2.84)], x))
+            add("silver", _solid([(1.25, 1.6), (1.25, 2.1), (1.15, 2.34), (1.0, 2.48)], x))
             add(
                 "dark",
-                _box((0.43, 2.31, 0.04), (x, 0, 2.852)),
-                _box((2.31, 0.43, 0.04), (x, 0, 2.852)),
+                _box((0.31, 1.72, 0.04), (x, 0, 2.492)),
+                _box((1.72, 0.31, 0.04), (x, 0, 2.492)),
             )
-    for x in (-4.12, 0.0, 4.12):
+    for x in (-CONTACT_PITCH, 0.0, CONTACT_PITCH):
         add("gold", _tube(0.51, -7.35, -5.3, x))
         if pogo:
-            add("dark", _tube(1.20, 6.0, 6.14, x))
+            add("dark", _tube(0.99, 6.0, 6.14, x))
             add(
                 "gold",
                 _solid(
@@ -346,7 +356,7 @@ def _magnetic(add, pogo):
                 ),
             )
         else:
-            add("gold", _solid([(1.105, 6.0), (1.105, 6.11), (1.015, 6.18)], x))
+            add("gold", _solid([(0.91, 6.0), (0.91, 6.11), (0.82, 6.18)], x))
     return 8.08 if pogo else 6.18
 
 
@@ -363,9 +373,8 @@ def _probe_wire(side):
         return t * t * (3.0 - 2.0 * t)
 
     converge, release = ramp(9.75, 16.4), ramp(24.6, 37.9)
-    path = np.column_stack(
-        (side * (4.12 - 2.32 * converge + 2.0 * release), -3.60 * converge + 4.5 * release, -y)
-    )
+    spread = CONTACT_PITCH + (1.8 - CONTACT_PITCH) * converge + 2.0 * release
+    path = np.column_stack((side * spread, -3.60 * converge + 4.5 * release, -y))
     tangent = np.gradient(path, axis=0)
     tangent /= np.linalg.norm(tangent, axis=1)[:, None]
     up = np.cross(tangent, [1.0, 0.0, 0.0])
@@ -429,14 +438,16 @@ def _probe_leads(add):
                     (0.76, -7.34),
                     (0.76, -9.72),
                 ],
-                side * 4.12,
+                side * CONTACT_PITCH,
                 sections=24,
             ),
         )
     add("black", _probe_tie(), _box((2.8, 2.52, 3.45), (5.84, -2.71, -18.5)))
 
 
-def hardware(device_female=(True, True, True), *, xh_centres=(102.0, 114.0), xh_z=38.0):
+def hardware(
+    device_female=(True, True, True), *, magnetic, abc_wall_mm, xh_centres=(102.0, 114.0), xh_z=38.0
+):
     """Return name -> (closed triangular mesh, sRGB), including detached mates.
 
     The names preceding the first underscore identify each cable end:
@@ -458,7 +469,7 @@ def hardware(device_female=(True, True, True), *, xh_centres=(102.0, 114.0), xh_
         batch.clear()
 
     if tuple(device_female) != (True, True, True):
-        raise ValueError("WaterAE V3.3 uses three device-side panel jacks.")
+        raise ValueError("WaterAE V3.5 uses three device-side panel jacks.")
     for i, x in enumerate((34, 58, 82), 1):
         tip = _jack(add)
         place(f"dc{i}", x, 0.0, 31.0)
@@ -467,9 +478,9 @@ def hardware(device_female=(True, True, True), *, xh_centres=(102.0, 114.0), xh_
     for i, x in enumerate(xh_centres, 1):
         _xh(add)
         place(f"xh{i}", x, 0.0, xh_z)
-    tip = _magnetic(add, False)
+    tip = _magnetic(add, False, magnetic, abc_wall_mm)
     _probe_leads(add)
-    place("abc", 150.0, 0.0, 27.4)
-    mate_tip = _magnetic(add, True)
-    place("magmate", 150.0, -tip - 6.0 - mate_tip, 27.4, False)
+    place("abc", magnetic["x"], 0.0, magnetic["z"])
+    mate_tip = _magnetic(add, True, magnetic, abc_wall_mm)
+    place("magmate", magnetic["x"], -tip - 6.0 - mate_tip, magnetic["z"], False)
     return result

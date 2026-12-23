@@ -42,19 +42,18 @@ from OCP.TopAbs import TopAbs_EDGE, TopAbs_SOLID
 from OCP.TopExp import TopExp, TopExp_Explorer
 from OCP.TopoDS import TopoDS
 
-OUT = Path(__file__).resolve().parents[1] / "build/water-case-v3.3"
-# Connector shell and barrel are separate dimensions. Non-stock hole sizes
-# can be added here. All choices share the base and the same valve strip.
+OUT = Path(__file__).resolve().parents[1] / "build/water-case-v3.5"
+# Use the same legends on the cover, the removable panel and the paper template.
 PORTS = ("DC IN", "FILL", "DRAIN", "V1", "V2", "ABC")
-LEGENDS = ("12V", "12V", "12V", "6V", "6V", "3P")
+LEGENDS = ("12V", "12V", "12V", "6V", "3V", "3P")
 CONNECTORS = ("DC5521", "DC5521", "DC5521", "XH 2P", "XH 2P", "MAG")
 ANCHORS = (30, 58, 86, 114)  # unchanged V3.1 strain-relief mounts
 DC_XS = (34.0, 58.0, 82.0)
 VALVE_XS = (102.0, 114.0)
 WIRE_XS = (*DC_XS, *VALVE_XS)
-JACK_Z, JOIN_Z, END_Z = 31.0, 42.0, 51.6
+JACK_Z, JOIN_Z = 31.0, 42.0
+KEEPER_GAP = 0.2  # assembled gap at the panel/lid split, one print layer
 BORE = 11.4
-BORE_SET = (10.2, 10.4, 11.2, 11.4, 11.6)
 # Trial XH 2P housing with two short side ears. Axes are independent of
 # contact pitch. The front shoulder blocks pull-out, the back stops push-in.
 XH_Z = 38.0
@@ -75,15 +74,19 @@ OPEN_RIGHT = PANEL_RIGHT - 5
 ABC_WALL = 4.0
 BORES = (BORE,) * 3 + (None, None)
 DEVICE_FEMALE = (True, True, True)
-# Trial footprint ONLY. Verify with the actual three-contact magnetic pair.
-MAG = dict(x=150.0, z=27.4, window=(19.6, 8.0), spacing=(26.0, 34.0), slot_d=2.8, corner=1.0)
+# Approximate ear pitch and hole diameter are user estimates. The wall slot
+# has its own print clearance. The rear boss and flange are trial envelopes.
+MAG = dict(
+    x=150.0, z=27.4, nominal_pitch=19.0, ear_hole_estimate=1.0,
+    spacing=(18.0, 20.0), slot_d=1.6, window=(13.2, 4.6), corner=0.6,
+    trial_back=(12.0, 4.0), trial_flange=(22.0, 5.8), nut_envelope=3.6,
+)
 PILOT = 2.6
 LID_XY = tuple(product((9, 191), (9, 159)))
-# x bounds, post x coordinates, and horizontal strap-slot extents
-TRAYS = {
-    "03_GK21": ((7, 111), (20, 98), ((31, 53), (65, 87))),
-    "04_level": ((123, 193), (134, 182), ((143, 155), (161, 173))),
-}
+# Flat seats are part of the lower shell. No guesses about the PCB hole patterns.
+SEATS = {"03_GK21": (7, 111), "04_level": (123, 193)}
+SEAT_Y, SEAT_LENGTH, SEAT_TOP = 29, 122, 6.2
+SPACER_HEIGHT = 6  # purchased insulating standoffs
 # Board bodies only. The right-hand module dimensions come from the listing.
 # A tentative M3 screw size does not specify a drilled diameter or hole pattern.
 BOARDS = {
@@ -92,10 +95,7 @@ BOARDS = {
     "04_level": dict(size_mm=(50, 44, 18), source="seller, hand measured",
                      voltage_v=12, net_weight_g=24),
 }
-# Optional measured PCB drilling. Each (x, y, diameter) is local to the
-# lower-left corner of its tray. Empty by default. Do not infer PCB holes.
-PCB_HOLES = {"03_GK21": [], "04_level": []}
-BACK, FRONT, MID = 3.2, 52, 27.4
+BACK, FRONT = 3.2, 52
 Z, Y = (0, 0, 1), (0, 1, 0)
 
 
@@ -190,27 +190,6 @@ def pilot(x, y, top, depth):
     return union(cyl(x, y, top - depth, PILOT, depth + 1), flare(x, y, top - 0.5, PILOT, 0.6))
 
 
-def tray(name):
-    (x0, x1), studs, slots = TRAYS[name]
-    stock = block(x0, 29, 9.2, x1 - x0, 122, 3, 4)
-    holes = []
-    for y in (34, 146):
-        holes.extend(cyl(x, y, 9, 3.5, 4) for x in studs)
-        holes.extend(slot(a, b, y, 3.6, 9, 4) for a, b in slots)
-    for x, y, d in PCB_HOLES[name]:
-        if not (
-            2 <= d <= 3.6
-            and d / 2 + 2 <= x <= x1 - x0 - d / 2 - 2
-            and 10 + d / 2 <= y <= 112 - d / 2
-        ):
-            raise ValueError(f"PCB hole near edge or strap slot: {name}, {x}, {y}")
-        # Reserve an 8 mm diameter under the tray for head or nut.
-        if any(math.dist((x0 + x, 29 + y), p) < 9.5 for p in product(studs, (34, 146))):
-            raise ValueError(f"PCB hardware near support: {name}, {x}, {y}")
-        holes.append(cyl(x0 + x, 29 + y, 9, d, 4))
-    return cut(stock, *holes)
-
-
 def base():
     shell = cut(
         block(0, 0, 0, 200, 168, FRONT, 10), block(3.2, 3.2, BACK, 193.6, 161.6, FRONT, 6.8)
@@ -231,7 +210,7 @@ def base():
         holes.append(pilot(x, y, FRONT, 14))
     # C channels, open towards the lid. Slots give 0.30 mm clearance per face.
     # End the slide at the valve lead. An integral 4 mm lower wall carries
-    # the magnetic connector, clear of the removable halves and cover lip.
+    # the magnetic connector, clear of the wiring panel and cover lip.
     ribs.extend(
         [
             block(10, 0, 2, 13, 10, 50),
@@ -245,13 +224,12 @@ def base():
             block(PANEL_LEFT - 0.3, 2.3, BACK, PANEL_RIGHT - PANEL_LEFT + 0.6, 4.6, 50),
         ]
     )
-    for _, studs, _ in TRAYS.values():
-        for x, y in product(studs, (34, 146)):
-            ribs.append(cyl(x, y, 2, 10, 7.2))
-            holes.append(pilot(x, y, 9.2, 7.2))
+    for left, right in SEATS.values():
+        ribs.append(block(left, SEAT_Y, BACK - 0.2, right - left, SEAT_LENGTH,
+                          SEAT_TOP - BACK + 0.2, 4))
     # Short 4 mm bridges for 2.5 mm ties. Clamping force is applied to the
     # cable jacket inside the housing, never to PCB terminals.
-    # A dedicated anchor behind ABC leads directly to the right-hand tray.
+    # A dedicated anchor behind ABC leads to the right-hand board.
     for x in (*ANCHORS, MAG["x"]):
         top = 23.0 if x == MAG["x"] else 22.4
         ribs.append(block(x - 6, 13, 2, 12, 11, top - 2, 2))
@@ -307,7 +285,9 @@ def cover():
         slot(a, b, y, 2.0, 54.6, 1) for a, b, y in [(60, 74, 94), (56, 78, 89), (60, 74, 84)]
     )
     holes += [engraving("WaterAE", 113.5, 89, 15), engraving("WATER   /   GK21", 100, 72, 6)]
-    return cut(lid, *holes)
+    # The keeper grows from the inner face of the lid in print orientation.
+    # Overlap it into the lid so the interface contains no separate solid.
+    return union(cut(lid, *holes), panel_stock(upper=True))
 
 
 def add_xh_capture(stock, upper):
@@ -318,7 +298,7 @@ def add_xh_capture(stock, upper):
     """
     check(XH_EARS_Y < XH_STOP_Y < XH_REAR - 1.5, "Insufficient rear support")
     check((XH_POCKET - XH_WINDOW) / 2 >= 0.65, "Shoulder too narrow")
-    zo, zt = (XH_Z, 44.0) if upper else (32.8, XH_Z)
+    zo, zt = (XH_Z + KEEPER_GAP, FRONT + 0.4) if upper else (32.8, XH_Z)
     stock = union(stock, block(95.8, 6.2, zo, 24.4, XH_REAR - 6.2, zt - zo))
     tools = []
     for x in VALVE_XS:
@@ -339,7 +319,7 @@ def add_xh_capture(stock, upper):
 def panel_stock(upper=False):
     # Ramp down 4 mm only at the valve end. It clears the lid lip while
     # preserving the previous DC/guide coordinates and the left anti-swap key.
-    lo, hi = (XH_Z, END_Z) if upper else (BACK, JOIN_Z)
+    lo, hi = (XH_Z + KEEPER_GAP, FRONT + 0.4) if upper else (BACK, JOIN_Z)
     stock = block(PANEL_LEFT, 2.6, lo, PANEL_RIGHT - PANEL_LEFT, 4, hi - lo)
     poly = (
         [(16, 37), (96, 37), (91, 42), (16, 42)]
@@ -347,34 +327,28 @@ def panel_stock(upper=False):
         else [(95, 38), (128, 38), (128, 43), (90, 43)]
     )
     ramp = rotate_x(profile(poly, -7.0, 5.0), 0, 0, math.pi / 2)
+    if upper:
+        ramp = shifted(ramp, z=KEEPER_GAP)
     key = profile([(17.5, 2.5), (19.6, 4.6), (17.5, 6.7)], lo - 1, hi - lo + 2)
     return add_xh_capture(cut(stock, key, ramp), upper)
 
 
-def xh_trial(upper):
-    # Short, exact reproduction of both nests and the retaining bar.
-    lo, hi = (XH_Z, END_Z) if upper else (26.0, XH_Z)
-    return add_xh_capture(block(95, 2.6, lo, 26, 4, hi - lo), upper)
-
-
-def make_panel(d=BORE, relief=0.0):
+def make_panel():
     """Cable-end nuts slide over the two free wire ends before termination.
-    All three DC bores stay intact when the XH keeper is removed.
+    All three DC bores stay intact with the cover removed.
     """
-    check(9.8 <= d <= 11.8 and 0 <= relief <= 1.6, "Check nut and flange dimensions")
+    check(9.8 <= BORE <= 11.8, "Check nut and flange dimensions")
     tools = []
-    for x, name in zip(DC_XS, PORTS[:3]):
+    for x, name, volts in zip(DC_XS, PORTS[:3], LEGENDS[:3], strict=True):
         tools.extend(
             [
-                cyl(x, 2, JACK_Z, d, 6, Y),
+                cyl(x, 2, JACK_Z, BORE, 6, Y),
                 engraving(name, x, 17.7, 5.0, True),
-                engraving("12V", x, 10.6, 4.2, True),
+                engraving(volts, x, 10.6, 4.2, True),
             ]
         )
-        if relief > 0:
-            tools.append(cyl(x, 6.6 - relief, JACK_Z, 18.8, relief + 0.5, Y))
-    for x, tag in zip(VALVE_XS, PORTS[3:]):
-        tools.extend([engraving(tag, x, 30.2, 5.0, True), engraving("6V", x, 23.5, 4.5, True)])
+    for x, tag, volts in zip(VALVE_XS, PORTS[3:5], LEGENDS[3:5], strict=True):
+        tools.extend([engraving(tag, x, 30.2, 5.0, True), engraving(volts, x, 23.5, 4.5, True)])
     # Contrasting etched circle around IN, recessed separators and an underline.
     tools.extend(
         [
@@ -385,16 +359,6 @@ def make_panel(d=BORE, relief=0.0):
         ]
     )
     return cut(panel_stock(), *tools)
-
-
-def gauge():
-    """Match the panel printing direction, thickness, spacing and hole detail."""
-    stock = block(0, 2.6, 0, 120, 4, 27)
-    holes = []
-    for i, d in enumerate(BORE_SET):
-        x = 12 + 24 * i
-        holes.extend([cyl(x, 2, 16.8, d, 6, Y), engraving(f"{d:.1f}", x, 4.7, 4.8, True)])
-    return cut(stock, *holes)
 
 
 def rotate_x(shape, y, z, angle):
@@ -417,8 +381,11 @@ def magnetic_window(stock):
     w, h = MAG["window"]
     lo, hi = MAG["spacing"]
     d, r = MAG["slot_d"], MAG["corner"]
-    check(0 < r < min(w, h) / 2 and 0 < lo <= hi, "Invalid magnetic dimensions")
-    check(2 <= d <= 3.6 and (lo - w - d) / 2 >= 1.5, "Thin slot/window web")
+    check(0 < r < min(w, h) / 2 and 0 < lo <= MAG["nominal_pitch"] <= hi,
+          "Invalid magnetic dimensions")
+    check(MAG["ear_hole_estimate"] < d < MAG["nut_envelope"], "Check screw clearance and bearing")
+    check((lo - w - d) / 2 >= 1.5, "Thin slot/window web")
+    check((lo - w - MAG["nut_envelope"]) / 2 >= 0.4, "Nut overhangs magnetic window")
     check(
         z - max(h, d) / 2 >= BACK + 3 and z + max(h, d) / 2 <= 43.6,
         "Check distance to the back and cover lip",
@@ -439,21 +406,34 @@ def magnetic_window(stock):
 
 
 def magnetic_probes():
-    # Check the unmeasured trial housing, as well as rear room for nuts
-    # and washers. Individual fastener gauge positions are checked separately.
+    # Keep the assumed rear body independent of the window so a smaller
+    # opening fails the fit check instead of silently shrinking the gauge.
     x, z = MAG["x"], MAG["z"]
-    w, h = MAG["window"]
+    w, h = MAG["trial_back"]
+    fw, fh = MAG["trial_flange"]
     lo, hi = MAG["spacing"]
-    width = hi + 6
+    nut = MAG["nut_envelope"]
     gauges = {
-        "abc_back": block(x - w / 2 + 0.8, 0, z - h / 2 + 0.7, w - 1.6, 12, h - 1.4),
-        "abc_flange": block(x - width / 2, -6.6, z - 4.1, width, 6.6, 8.2),
+        "abc_back": block(x - w / 2, 0, z - h / 2, w, 12, h),
+        "abc_flange": block(x - fw / 2, -6.6, z - fh / 2, fw, 6.6, fh),
     }
     # The head/washer envelope must not interfere with the rear boss.
     for side in (-1, 1):
         start = min(x + side * lo / 2, x + side * hi / 2)
-        gauges[f"nut_{side}"] = block(start - 3, ABC_WALL, z - 3, (hi - lo) / 2 + 6, 4, 6)
+        gauges[f"nut_{side}"] = block(
+            start - nut / 2, ABC_WALL, z - nut / 2, (hi - lo) / 2 + nut, 4, nut
+        )
     return gauges
+
+
+def check_magnetic_fit(wall):
+    x, z = MAG["x"], MAG["z"]
+    lo, hi = MAG["spacing"]
+    ensure_clear({"wall": wall, **magnetic_probes()})
+    for pitch in (lo, MAG["nominal_pitch"], hi):
+        for side in (-1, 1):
+            probe = cyl(x + side * pitch / 2, -1, z, MAG["slot_d"] - 0.01, ABC_WALL + 2, Y)
+            ensure_clear({"wall": wall, "screw": probe})
 
 
 def xh_gauges(x):
@@ -476,13 +456,13 @@ def shifted(s, y=0, z=0):
 
 
 def xh_checks(parts):
-    lower, upper = parts["rear"], parts["front"]
+    lower, upper = parts["03_panel"], parts["02_cover"]
     for x in VALVE_XS:
         g = xh_gauges(x)
         for shape in (g["body"], g["ears"], g["lock"], g["wires"]):
             # Both sides of the axial clearance envelope.
             for dy in (-0.10, 0.20):
-                ensure_clear({"05A": lower, "05B": upper, "fitted": shifted(shape, dy)})
+                ensure_clear({"panel": lower, "cover": upper, "fitted": shifted(shape, dy)})
         # The ears must physically hit plastic after available play is
         # exhausted. These tests fail if the holes are simply open tunnels.
         for dy in (-0.35, 0.45):
@@ -491,8 +471,8 @@ def xh_checks(parts):
                 check(touched > 0.2, "XH retaining stop absent")
         for lift in (0.5, 2.0, 5.0, 11.0):
             for key in ("body", "lock", "ears", "wires"):
-                ensure_clear({"05A": lower, "insertion": shifted(g[key], z=lift)})
-                ensure_clear({"05B": shifted(upper, z=lift), "installed": g[key]})
+                ensure_clear({"panel": lower, "insertion": shifted(g[key], z=lift)})
+                ensure_clear({"cover": shifted(upper, z=lift), "installed": g[key]})
         # Conservative XZ sweep from the panel to beyond the cover-off rim.
         sweep = block(x - 5, -3.5, XH_Z - 4, 10, 25, 72)
         ensure_clear({"base": parts["01_base"], "housing_sweep": sweep})
@@ -501,8 +481,6 @@ def xh_checks(parts):
 
 
 def panel_checks(parts):
-    x, z = MAG["x"], MAG["z"]
-    lo, hi = MAG["spacing"]
     gauges = magnetic_probes()
     xh_checks(parts)
     # A mating shroud includes the female front section, so test it apart.
@@ -521,21 +499,17 @@ def panel_checks(parts):
         gauges["tail" + str(i)] = cyl(u, 30, JACK_Z, 6.0, 8, Y)
         gauges["plug" + str(i)] = cyl(u, -44.4, JACK_Z, 18.0, 44, Y)
     ensure_clear({**parts, **gauges})
-    for pitch in (lo, (lo + hi) / 2, hi):
-        for side in (-1, 1):
-            probe = cyl(x + side * pitch / 2, -1, z, MAG["slot_d"] - 0.01, 11, Y)
-            ensure_clear({"fixed_wall": parts["01_base"], "screw": probe})
+    check_magnetic_fit(parts["01_base"])
     sweep = block(PANEL_LEFT, 2.6, BACK, PANEL_RIGHT - PANEL_LEFT, 4, 106)
     ensure_clear({"panel_sweep": sweep, **magnetic_probes()})
     # In addition to the full extraction envelope for ABC, test keeping all
     # jacks installed while sliding the plate in/out. Loose tails are excluded.
-    housing = {"tray1": parts["03_GK21"], "tray2": parts["04_level"], "base": parts["01_base"]}
-    for name in ("rear", "front"):
-        for lift in (1, 12, 24.2, 36, 49):
-            tr = gp_Trsf()
-            tr.SetTranslation(gp_Vec(0, 0, lift))
-            moved = BRepBuilderAPI_Transform(parts[name], tr, True).Shape()
-            ensure_clear({"base": parts["01_base"], name: moved})
+    housing = {"base": parts["01_base"]}
+    for lift in (0.2, 1, 6, 12, 24.2, 36, 49):
+        # Remove lid first, then slide the single wiring panel out of its guides.
+        ensure_clear({**housing, "panel": parts["03_panel"],
+                      "lid_lift": shifted(parts["02_cover"], z=lift), **female})
+        ensure_clear({**housing, "panel_lift": shifted(parts["03_panel"], z=lift)})
     for i, u in enumerate(DC_XS):
         # Bounding boxes covering the full vertical sweep, even between samples.
         ensure_clear(
@@ -557,18 +531,16 @@ def panel_checks(parts):
 
 
 def abc_coupon():
-    """Upright wall with its own foot. Same layer height to the window as the base."""
+    """Compact upright coupon, using the same cutter and orientation as the base."""
+    left = MAG["x"] - 15
+    bottom = MAG["z"] - 8.4  # 19 mm lower on the bed, a whole number of 0.2 mm layers
     solid = union(
-        block(127, 0, 0, 46, 13, BACK),
-        block(127, 0, 0, 46, ABC_WALL, MAG["z"] + MAG["window"][1] / 2 + 4.6),
+        block(left, 0, bottom, 30, 10, 2.4),
+        block(left, 0, bottom, 30, ABC_WALL, 14),
     )
-    return magnetic_window(solid)
-
-
-def fit_coupon():
-    # One short section of the exact panel guide and a trial blind screw hole.
-    stock = block(10, 0, 0, 13, 10, 17)
-    return keyed_guide(cut(stock, block(17.7, 2.3, BACK, 6, 4.6, 16), pilot(14, 5, 17, 14)), 17)
+    coupon = magnetic_window(solid)
+    check_magnetic_fit(coupon)
+    return coupon
 
 
 def check(condition, description):
@@ -604,10 +576,8 @@ def mesh_part(name, shape, path, angle=0):
     check(abs(mesh.volume / volume(shape) - 1) < 0.001, name + " mesh volume")
     check(np.allclose(mesh.bounds[0], 0, atol=0.001), name + " print origin")
     flat = np.all(mesh.triangles[:, :, 2] < 0.001, axis=1)
-    # The stepped keeper has an intentional shallow web above most of the DCs.
-    min_ratio = 0.52 if name == "05B_front" else 0.6
     check(
-        mesh.area_faces[flat].sum() > min_ratio * np.prod(mesh.extents[:2]),
+        mesh.area_faces[flat].sum() > 0.6 * np.prod(mesh.extents[:2]),
         name + " build face too small",
     )
     return dict(
@@ -634,72 +604,57 @@ def step(parts, path):
 
 
 def build():
-    common = {"01_base": base(), "02_cover": cover(), **{name: tray(name) for name in TRAYS}}
-    meshes = {}
-    for name, shape in common.items():
-        angle = math.pi if name == "02_cover" else 0
-        meshes[name] = mesh_part(name, shape, OUT / "print" / (name + ".stl"), angle)
-    coupon = "00_fit_coupon"
-    meshes[coupon] = mesh_part(coupon, fit_coupon(), OUT / "test" / (coupon + ".stl"))
-    spacer = "06_M3_spacer"
-    meshes[spacer] = mesh_part(
-        spacer, cut(cyl(0, 0, 0, 8, 6), cyl(0, 0, -1, 3.5, 8)), OUT / "optional" / (spacer + ".stl")
-    )
+    parts = {"01_base": base(), "02_cover": cover(), "03_panel": make_panel()}
+    angles = {"01_base": 0, "02_cover": math.pi, "03_panel": math.pi / 2}
+    meshes = {
+        name: mesh_part(name, shape, OUT / "print" / (name + ".stl"), angles[name])
+        for name, shape in parts.items()
+    }
     # Centre both boards on 6 mm spacers. Keep the previous wiring space,
     # widening it for the 97 mm GK21. Side exits still require a trial fit.
     boards = {}
-    clearance = dict(common)
+    clearance = dict(parts)
     for name, board in BOARDS.items():
-        (left, right), _, _ = TRAYS[name]
+        left, right = SEATS[name]
         width, depth, height = board["size_mm"]
-        cx, cy, bottom = (left + right) / 2, 90, 12.2 + 6
+        cx, cy = (left + right) / 2, SEAT_Y + SEAT_LENGTH / 2
+        bottom = SEAT_TOP + SPACER_HEIGHT
         envelope = (max(right - left - 8, width), 100, 30.8)
-        check(width <= right - left and depth <= 122, name + " exceeds tray")
+        check(width <= right - left and depth <= SEAT_LENGTH, name + " exceeds seat")
         check(depth <= envelope[1] and height <= envelope[2], name + " exceeds clearance")
         boards[name] = dict(
             board,
             centre_xy_mm=(cx, cy),
             bottom_z_mm=bottom,
-            tray_margin_xy_mm=((right - left - width) / 2, (122 - depth) / 2),
+            seat_size_mm=(right - left, SEAT_LENGTH),
+            seat_top_z_mm=SEAT_TOP,
+            spacer_height_mm=SPACER_HEIGHT,
+            seat_margin_xy_mm=((right - left - width) / 2, (SEAT_LENGTH - depth) / 2),
             clearance_mm=envelope,
         )
         clearance[name + "_space"] = block(cx - envelope[0] / 2, cy - envelope[1] / 2,
                                           bottom, *envelope)
     ensure_clear(clearance)
-    # Check tool access to tray screws with cover off, and wall lugs at the rear.
-    for _, studs, _ in TRAYS.values():
-        for x, y in product(studs, (34, 146)):
-            clearance[f"driver_{x}_{y}"] = cyl(x, y, 12.2, 8, 50)
+    # Check driver clearance at the wall lugs with the lid off.
     for x, y in product((26, 174), (-8, 176)):
         clearance[f"lug_{x}_{y}"] = cyl(x, y, 4.8, 10, 58)
     del clearance["02_cover"]
     ensure_clear(clearance)
-    rear = make_panel()
-    front = panel_stock(True)
-    parts = dict(common, rear=rear, front=front)
-    for name, shape in (("05A_rear", rear), ("05B_front", front)):
-        meshes[name] = mesh_part(name, shape, OUT / "print" / (name + ".stl"), math.pi / 2)
-        backwards = gp_Trsf()
-        backwards.SetRotation(
-            gp_Ax1(gp_Pnt((PANEL_LEFT + PANEL_RIGHT) / 2, 4.6, 0), gp_Dir(*Z)), math.pi
-        )
-        wrong = BRepBuilderAPI_Transform(shape, backwards, True).Shape()
-        check(
-            volume(BRepAlgoAPI_Common(parts["01_base"], wrong).Shape()) > 1,
-            "left key should block reversed assembly",
-        )
-    meshes["T3_ABC"] = mesh_part("T3_ABC", abc_coupon(), OUT / "test" / "T3_ABC.stl")
-    meshes["DC099_test"] = mesh_part(
-        "DC099_test", gauge(), OUT / "test" / "DC099_test.stl", math.pi / 2
+    backwards = gp_Trsf()
+    backwards.SetRotation(
+        gp_Ax1(gp_Pnt((PANEL_LEFT + PANEL_RIGHT) / 2, 4.6, 0), gp_Dir(*Z)), math.pi
     )
-    for upper, name in ((False, "XH_A"), (True, "XH_B")):
-        sample = xh_trial(upper)
-        meshes[name] = mesh_part(name, sample, OUT / "test" / (name + ".stl"), math.pi / 2)
-    step(parts, OUT / "WaterAE_V3.3.step")
+    wrong = BRepBuilderAPI_Transform(parts["03_panel"], backwards, True).Shape()
+    check(
+        volume(BRepAlgoAPI_Common(parts["01_base"], wrong).Shape()) > 1,
+        "left key should block reversed assembly",
+    )
+    meshes["T3_ABC"] = mesh_part("T3_ABC", abc_coupon(), OUT / "test" / "T3_ABC.stl")
+    step(parts, OUT / "WaterAE_V3.5.step")
     report = {
         "units": "mm",
         "meshes": meshes,
-        "version": "WaterAE V3.3",
+        "version": "WaterAE V3.5",
         "boards": boards,
         "abc_mount": "01_base",
         "abc_wall_mm": ABC_WALL,
@@ -745,11 +700,14 @@ def build():
             "through_panel": 4,
         },
         "device_female": DEVICE_FEMALE,
-        "STEP_solids_each": 6,
+        "STEP_solids_each": len(parts),
+        "print_parts": list(parts),
+        "keeper": "integral with 02_cover",
+        "keeper_gap_mm": KEEPER_GAP,
         "key_test": "passed",
         "driver_clearance": "passed",
-        "magnetic_footprint": "trial, unmeasured",
-        "new_valve_6V": "provisional",
+        "magnetic_footprint": "trial, estimated 19 mm ear pitch and 1 mm holes, 4 mm taken as rear height",
+        "valve_drive": "enclosure labels only, electrical drive not tested",
         "electrical_test": "not performed",
         "physical_fit": "not verified",
     }
@@ -762,17 +720,6 @@ def build():
         interference_test="passed",
         probe_test="passed",
     )
-    for d in BORE_SET:
-        if d == BORE:
-            continue
-        name = "05A_D%03d" % round(d * 10)
-        alt = make_panel(d)
-        ensure_clear({"panel": alt, "base": parts["01_base"], "strip": front})
-        meshes[name] = mesh_part(name, alt, OUT / "optional" / (name + ".stl"), math.pi / 2)
-    name = "05A_D114_2p6"
-    thin = make_panel(11.4, 1.4)
-    ensure_clear({"panel": thin, "base": parts["01_base"], "strip": front})
-    meshes[name] = mesh_part(name, thin, OUT / "optional" / (name + ".stl"), math.pi / 2)
     log = json.dumps(report, indent=2)
     (OUT / "checks.json").write_text(log + "\n", encoding="utf-8")
     print(log)

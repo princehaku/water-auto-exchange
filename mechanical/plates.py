@@ -9,7 +9,7 @@ import lib3mf
 import numpy as np
 import trimesh
 
-OUT = Path(__file__).resolve().parents[1] / "build/water-case-v3.3"
+OUT = Path(__file__).resolve().parents[1] / "build/water-case-v3.5"
 CONTENT = """<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
 <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>
@@ -80,10 +80,5 @@ def plate(name, positions):
 if __name__ == "__main__":
     plate("01_base", [("print/01_base", 10, 10)])
     plate("02_cover", [("print/02_cover", 7.6, 23.6)])
-    plate("03_trays", [("print/03_GK21", 18, 48), ("print/04_level", 132, 48)])
-    plate("04_ports", [("print/05A_rear", 56, 82), ("print/05B_front", 56, 128)])
-    plate("00_XH_fit", [("test/XH_A", 97, 93), ("test/XH_B", 97, 114)])
-    plate("00_DC099", [("test/DC099_test", 50, 97)])
-    plate("00_base_fit", [("test/T3_ABC", 76, 102), ("test/00_fit_coupon", 132, 104)])
-    for name in ("05A_D102", "05A_D104", "05A_D112", "05A_D116", "05A_D114_2p6"):
-        plate("04_" + name, [("optional/" + name, 56, 82), ("print/05B_front", 56, 128)])
+    plate("03_panel", [("print/03_panel", 56, 90)])
+    plate("00_ABC_fit", [("test/T3_ABC", 95, 105)])

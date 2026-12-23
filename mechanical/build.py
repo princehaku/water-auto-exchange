@@ -22,7 +22,7 @@ def main():
         scripts.append("fit_template.py")
     for script in scripts:
         subprocess.run([sys.executable, str(HERE / script)], check=True)
-    print("Output:", HERE.parent / "build/water-case-v3.3")
+    print("Output:", HERE.parent / "build/water-case-v3.5")
 
 
 if __name__ == "__main__":

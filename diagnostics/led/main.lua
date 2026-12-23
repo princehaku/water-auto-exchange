@@ -1,6 +1,6 @@
 -- Standalone Air724UG test. Do not load the water controller or netLed here.
 PROJECT = "gk21_led_test"
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 
 local sys = require "sys"
 local log = require "log"
@@ -20,9 +20,10 @@ local candidates = {
     {gpio=27, physical=25, rail=mmc}, {gpio=28, physical=26, rail=mmc}
 }
 local hold_ms = 3000
-local state, mode = "STOPPED", "SCAN"
-local index, cycle = 1, 1
-local pin, level, timer, rail
+-- Start with the shared supply alone. GPIO scans require an explicit command.
+local state, mode = "STOPPED", "VMMC"
+local index, cycle = 1, 0
+local pin, level, timer, rail, fixed
 
 local function report(line)
     print(line)
@@ -30,6 +31,12 @@ local function report(line)
 end
 
 local function status()
+    if mode == "VMMC" then
+        local phase = state == "ERROR" and "UNKNOWN" or (rail and "ON" or "OFF")
+        local duration = state == "RUNNING" and not fixed and hold_ms or 0
+        return string.format("project=%s version=%s state=%s mode=VMMC phase=%s hold_ms=%d gpio=none domain=VMMC cycle=%d",
+            PROJECT, VERSION, state, phase, duration, cycle)
+    end
     local phase = level == 1 and "HIGH" or level == 0 and "LOW" or "UNKNOWN"
     local item = candidates[index]
     return string.format("project=%s version=%s state=%s gpio=%s physical=%s phase=%s hold_ms=%d"
@@ -46,6 +53,7 @@ end
 
 local function release()
     if not pin then return true end
+    if not rail then return false end
     local low = level == 0 or attempt(pio.pin.setval, 0, pin)
     local closed = attempt(pio.pin.close, pin)
     level = nil
@@ -68,11 +76,15 @@ local function select_rail(next_rail)
     assert(pmd.ldoset(rail.step, rail.id) ~= false, "LDO on failed")
 end
 
-local function stop()
-    state = "STOPPED"
+local function cancel_timer()
     local pending = timer
     timer = nil
-    local cancelled = not pending or attempt(sys.timerStop, pending)
+    return not pending or attempt(sys.timerStop, pending)
+end
+
+local function stop()
+    state = "STOPPED"
+    local cancelled = cancel_timer()
     local released = release()
     local off = power_off()
     if not (released and off and cancelled) then state = "ERROR" end
@@ -88,8 +100,7 @@ local function guarded(fn)
     end
 end
 
-local function advance()
-    if state ~= "RUNNING" then return end
+local function advance_gpio()
     if level == 0 and mode == "SCAN" then
         assert(release(), "GPIO release failed")
         index = index % #candidates + 1
@@ -106,15 +117,32 @@ local function advance()
     level = nil
     assert(pio.pin.setval(next_level, pin) ~= false, "GPIO write failed")
     level = next_level
-    -- Ignore callbacks queued before STOP or a change of test mode.
-    local id
-    id = sys.timerStart(function()
-        if not id or timer ~= id then return end
-        timer = nil
-        guarded(advance)
-    end, hold_ms)
-    assert(type(id) == "number" and id > 0, "LED timer failed")
-    timer = id
+end
+
+local function advance()
+    if state ~= "RUNNING" then return end
+    if mode == "VMMC" then
+        -- A new AUTO run starts with a full ON interval, even if already on.
+        if fixed == "ON" or (not fixed and (cycle == 0 or not rail)) then
+            select_rail(mmc)
+            cycle = cycle + 1
+        else
+            assert(power_off(), "VMMC off failed")
+        end
+    else
+        advance_gpio()
+    end
+    if not fixed then
+        -- Ignore callbacks queued before STOP or a change of test mode.
+        local id
+        id = sys.timerStart(function()
+            if not id or timer ~= id then return end
+            timer = nil
+            guarded(advance)
+        end, hold_ms)
+        assert(type(id) == "number" and id > 0, "LED timer failed")
+        timer = id
+    end
     report("LED " .. status())
 end
 
@@ -123,12 +151,25 @@ local function command(cmd)
     if cmd == "STATUS" then return report("OK STATUS " .. status()) end
     if cmd == "STOP" then return report(stop() and "OK STOP stopped" or "ERROR STOP cleanup_failed") end
     if state ~= "RUNNING" then return report("ERROR restart_required") end
+    if cmd == "VMMC ON" or cmd == "VMMC OFF" or cmd == "VMMC AUTO" then
+        -- Holding the current phase must not pulse the supply.
+        if mode == "VMMC" then
+            assert(cancel_timer(), "timer stop failed")
+        elseif not stop() then
+            return report("ERROR VMMC cleanup_failed")
+        end
+        state, mode, cycle = "RUNNING", "VMMC", 0
+        fixed = cmd ~= "VMMC AUTO" and cmd:sub(6) or nil
+        advance()
+        return report("OK " .. cmd)
+    end
     local target
     for i, item in ipairs(candidates) do
         if cmd == "PIN " .. item.gpio then target = i end
     end
-    if not target and cmd ~= "SCAN" then return report("ERROR use STATUS, STOP, SCAN or PIN <candidate>") end
-    assert(stop(), "mode change cleanup failed")
+    if not target and cmd ~= "SCAN" then return report("ERROR use STATUS, STOP, VMMC ON/OFF/AUTO, SCAN or PIN <candidate>") end
+    if not stop() then return report("ERROR mode_change cleanup_failed") end
+    fixed = nil
     mode, index, cycle = target and "PIN" or "SCAN", target or 1, 1
     state = "RUNNING"
     advance()

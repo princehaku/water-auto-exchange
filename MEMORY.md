@@ -1,5 +1,11 @@
 # 项目记忆
 
+## 2026-12-23 纸巾余量旁的 3V 已确认可由 VMMC 开关
+
+Air724UG 测试板（V3037）只接电源和 USB，运行 `gk21_led_test 1.3.0`。串口确认 `mode=VMMC gpio=none`，仅切换 VMMC，通断各 3 秒。用户实测“纸巾余量”旁的测点约 3V 和 0V 交替，确认有效。开启用 `pmd.ldoset(13, pmd.LDO_VMMC)`，关闭用 `pmd.ldoset(0, pmd.LDO_VMMC)`。这是 GPIO24–28 的共享电压域，控制此测点无需逐个操作 GPIO。
+
+外接 LED 插座两针在本次测试中始终约 3.9V，未随 VMMC 切换，控制方式待查。GPIO12 对应板载灯。仅确认空载电压，未验证带载能力。独立测试脚本见 [diagnostics/led/main.lua](diagnostics/led/main.lua)，生产换水固件保持 0.8.2。
+
 ## 2026-09-13：0.8.0允许同时补水和放水
 
 用户明确要求“允许一边放水一边补水”，覆盖此前手动模式两路互锁约定。0.8.0/manual允许GPIO23补水与GPIO5排水同时开启，状态为EXCHANGING；FILL/DRAIN是各路幂等开启，新增FILL_OFF/DRAIN_OFF独立关闭，STOP关闭全部。切换一路不写入或释放另一条已开启的输出；所有关断仍采用LOW后pins.close。automatic模式仍按原先排水、等待、补水流程运行。

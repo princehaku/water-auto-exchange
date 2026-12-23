@@ -175,11 +175,14 @@ def scale_bar():
 scale_bar()
 
 # The only holes shown here are in the removable trays, not in the PCBs.
-for lt, rt, holes, col, tint, title, subt in (
-    (7, 111, (20, 98), MINT, "#F1F9F6", "通信板", "GK21.5PTM"),
-    (123, 193, (134, 182), ORANGE, "#FFF6EF", "三探针水控板", "12 V   /   A B C"),
+for name, lt, rt, holes, col, tint, title, subt in (
+    ("03_GK21", 7, 111, (20, 98), MINT, "#F1F9F6", "工科通信板", "GK21.5PTM"),
+    ("04_level", 123, 193, (134, 182), ORANGE, "#FFF6EF", "三探针水控板", "12 V   /   A B C"),
 ):
-    cx = (lt + rt) / 2
+    board = info["boards"][name]
+    cx, cy = board["centre_xy_mm"]
+    w, d, h = board["size_mm"]
+    assert (cx, cy) == ((lt + rt) / 2, 90)
     box(lt, 29, rt - lt, 122, 4, NAVY, 0.30, "#F7F9FA")
     slots = [(31, 53), (65, 87)] if lt == 7 else [(143, 155), (161, 173)]
     for y in (34, 146):
@@ -188,23 +191,26 @@ for lt, rt, holes, col, tint, title, subt in (
             cross(x, y, 2.65)
         for a, b in slots:
             box(a, y - 1.8, b - a, 3.6, 1.8, NAVY, 0.23, WHITE)
-    x0 = lt + 4
-    x1 = rt - 4
-    box(x0, 40, x1 - x0, 100, 0, col, 0.28, tint, (2.2, 1.35))
-    for x in range(x0 + 10, x1 - 1, 10):
+    x0, x1 = cx - w / 2, cx + w / 2
+    y0, y1 = cy - d / 2, cy + d / 2
+    for x in range(lt + 14, rt - 5, 10):
         for y in range(50, 140, 10):
-            if 69 < y < 111 and abs(x - cx) < 25:
+            if x0 - 2 < x < x1 + 2 and y0 - 2 < y < y1 + 2:
                 continue
             cross(x, y, 0.55, LIGHT)
+    box(x0, y0, w, d, 0, col, 0.28, tint, (2.2, 1.35))
     for x, s in [(x0, 1), (x1, -1)]:
-        for y, t in [(40, 1), (140, -1)]:
+        for y, t in [(y0, 1), (y1, -1)]:
             line(x, y, x + s * 4.4, y, col, 0.53)
             line(x, y, x, y + t * 4.4, col, 0.53)
     mid(cx, 99, title, 15, col, "bold")
     mid(cx, 92.2, subt, 9.6, NAVY, "mono")
     line(cx - 4, 87.6, cx + 4, 87.6, col, 0.45)
-    mid(cx, 80.6, f"{x1 - x0} × 100 mm", 13.4, col, "black")
-    mid(cx, 74.9, "建议放板范围", 8.9, GREY)
+    mid(cx, 80.6, f"{w} × {d} × {h} mm", 12.6, col, "black", maxw=w - 3)
+    if name == "03_GK21":
+        mid(cx, 74.2, "实测，不含线　/　安装螺钉暂估 M3", 9.1, GREY)
+    else:
+        mid(cx, 74.2, f"卖家手测　/　净重 {board['net_weight_g']} g", 9.1, GREY)
     mid(cx, 157.75, f"托板  {rt - lt} × 122", 8.7, GREY, "bold")
 mid(118.3, 88.8, "板间走线", 9.6, GREY, "bold", angle=90)
 horiz(111, 123, 56, "12", GREY, 8)
@@ -271,7 +277,7 @@ group(
     132.8,
     "02",
     "放上两块实板",
-    ["把实板放进虚线框，带上插头，", "核对线束能否绕开螺柱和板边。", "中间留 12 mm 给板间连线。"],
+    ["将板边对齐虚线框，再接上线束，", "检查插头和弯线是否碰到螺柱。", "两托板之间留有 12 mm。"],
 )
 group(
     103.6,
@@ -499,7 +505,8 @@ assert len(r.pages) == 2
 for p, terms in zip(
     r.pages,
     (
-        ("三探针水控板", "96 × 100 mm", "62 × 100 mm", "双板试装纸样", "100 mm", "Ø3.5"),
+        ("三探针水控板", "97 × 67 × 10 mm", "50 × 44 × 18 mm", "暂估 M3", "24 g",
+         "双板试装纸样", "100 mm", "Ø3.5"),
         ("底边试装纸样", "100 mm", "XH2.54", "05A", "05B", "T3", f"开窗 {mw:g} × {mh:g}", pitch),
     ),
 ):

@@ -39,10 +39,11 @@ def assemble(info):
         elif key == "05B_front":
             mesh.vertices = np.column_stack((x + 18, 2.6 + z, 51.6 - y))
         data[key] = encoded(mesh)
-    # These translucent boxes represent only the tested clearance envelopes.
-    for key, x, w in (("gk", 59, 96), ("lv", 158, 62)):
-        box = trimesh.creation.box(extents=(w, 100, 30.8))
-        box.apply_translation((x, 90, 33.6))
+    # Show board bodies without wiring. The larger clearance checks stay in CAD.
+    for key, name in (("gk", "03_GK21"), ("lv", "04_level")):
+        board = info["boards"][name]
+        box = trimesh.creation.box(extents=board["size_mm"])
+        box.apply_translation((*board["centre_xy_mm"], board["bottom_z_mm"] + box.extents[2] / 2))
         data[key] = encoded(box)
     # Jacks, valve sockets and leads are illustrations, separate from print exports.
     accessories = {}
@@ -154,7 +155,6 @@ input{accent-color:var(--sea);width:17px;height:17px;margin:0}
   #ports button{padding:2px 3px;min-height:26px;font-size:12px;gap:5px}
   #ports b{font-size:12px;min-width:44px}
   #spec,#assembly,#limits{font-size:11px;margin-top:4px;min-height:0}
-  #limits br{display:none}
   label,button{font-size:13px}button{padding:5px;min-height:30px}
   .tools{bottom:9px;padding:3px}.tools button{font-size:13px;padding:5px 9px}
   .tools .sign{width:34px}
@@ -233,8 +233,8 @@ input{accent-color:var(--sea);width:17px;height:17px;margin:0}
     <p id="spec"></p>
   </div>
   <div>
-    <label><input id="envelopes" type="checkbox">显示估算板位</label>
-    <p id="limits">左侧主板 96 × 100，右侧液位板 62 × 100。<br>均预留 30.8 mm 高，含接头，待实测。</p>
+    <label><input id="envelopes" type="checkbox">显示两块板的外形</label>
+    <p id="limits">工科板 __GK_SIZE__ mm（实测，不含线）。<br>12 V 水位板 __LEVEL_SIZE__ mm（卖家标注）。</p>
   </div>
   <p class="hint">点击接口行看细节 · 拖动旋转 · 滚轮缩放</p>
 </aside>
@@ -615,6 +615,7 @@ if __name__ == "__main__":
             "wire_centres_x",
             "wire_centres_z",
             "ports",
+            "boards",
             "xh",
         )
     }
@@ -622,6 +623,8 @@ if __name__ == "__main__":
     page = (
         PAGE.replace("__MESHES__", json.dumps(geometry))
         .replace("__ACCESSORIES__", json.dumps(accessories))
+        .replace("__GK_SIZE__", " × ".join(map(str, info["boards"]["03_GK21"]["size_mm"])))
+        .replace("__LEVEL_SIZE__", " × ".join(map(str, info["boards"]["04_level"]["size_mm"])))
         .replace("__INFO__", json.dumps(info))
     )
     (OUT / "viewer.html").write_text(page, encoding="utf-8")

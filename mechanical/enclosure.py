@@ -84,6 +84,14 @@ TRAYS = {
     "03_GK21": ((7, 111), (20, 98), ((31, 53), (65, 87))),
     "04_level": ((123, 193), (134, 182), ((143, 155), (161, 173))),
 }
+# Board bodies only. The right-hand module dimensions come from the listing.
+# A tentative M3 screw size does not specify a drilled diameter or hole pattern.
+BOARDS = {
+    "03_GK21": dict(size_mm=(97, 67, 10), source="measured without cables",
+                    mounting_screw_estimate="M3"),
+    "04_level": dict(size_mm=(50, 44, 18), source="seller, hand measured",
+                     voltage_v=12, net_weight_g=24),
+}
 # Optional measured PCB drilling. Each (x, y, diameter) is local to the
 # lower-left corner of its tray. Empty by default. Do not infer PCB holes.
 PCB_HOLES = {"03_GK21": [], "04_level": []}
@@ -637,10 +645,26 @@ def build():
     meshes[spacer] = mesh_part(
         spacer, cut(cyl(0, 0, 0, 8, 6), cyl(0, 0, -1, 3.5, 8)), OUT / "optional" / (spacer + ".stl")
     )
-    # Check board envelopes including connectors up to Z=49 (3 mm below lid).
-    clearance = dict(
-        common, comm=block(11, 40, 18.2, 96, 100, 30.8), level=block(127, 40, 18.2, 62, 100, 30.8)
-    )
+    # Centre both boards on 6 mm spacers. Keep the previous wiring space,
+    # widening it for the 97 mm GK21. Side exits still require a trial fit.
+    boards = {}
+    clearance = dict(common)
+    for name, board in BOARDS.items():
+        (left, right), _, _ = TRAYS[name]
+        width, depth, height = board["size_mm"]
+        cx, cy, bottom = (left + right) / 2, 90, 12.2 + 6
+        envelope = (max(right - left - 8, width), 100, 30.8)
+        check(width <= right - left and depth <= 122, name + " exceeds tray")
+        check(depth <= envelope[1] and height <= envelope[2], name + " exceeds clearance")
+        boards[name] = dict(
+            board,
+            centre_xy_mm=(cx, cy),
+            bottom_z_mm=bottom,
+            tray_margin_xy_mm=((right - left - width) / 2, (122 - depth) / 2),
+            clearance_mm=envelope,
+        )
+        clearance[name + "_space"] = block(cx - envelope[0] / 2, cy - envelope[1] / 2,
+                                          bottom, *envelope)
     ensure_clear(clearance)
     # Check tool access to tray screws with cover off, and wall lugs at the rear.
     for _, studs, _ in TRAYS.values():
@@ -676,6 +700,7 @@ def build():
         "units": "mm",
         "meshes": meshes,
         "version": "WaterAE V3.3",
+        "boards": boards,
         "abc_mount": "01_base",
         "abc_wall_mm": ABC_WALL,
         "panel_x": [PANEL_LEFT, PANEL_RIGHT],

@@ -77,13 +77,23 @@ build/firmware/water-ca.crt
 
 历史诊断源码与测试保留，不在新版启动路径中。快速接续见 [项目记忆](MEMORY.md)，完整记录见 [AGENTS.md](AGENTS.md)、[连接与诊断历史](docs/diagnostic-history.md)、[板级控制分析](docs/board-control-analysis.md)。
 
-## LED 供电联动测试
+## 外接 LED 插座供电测试
 
-[独立测试脚本](diagnostics/led/main.lua) 用于检查外接 LED 插座是否跟随板载灯的 GPIO12（模组物理 53 脚）。上电即输出高电平 3 秒、低电平 3 秒，持续循环。测试程序独占 GPIO12，不加载网络灯效或换水控制，不操作补排水脚 GPIO23、GPIO5。
+现场用 1.0.0 切换 GPIO12 时，板载灯亮灭正常，万用表跨外接 LED 插座两针测得亮、灭时都约 3.7 V。这个空载结果只说明未观察到与板载灯同步的变化，插座的控制方式仍待确认。
+
+[独立测试脚本 1.1.0](diagnostics/led/main.lua) 仅用于断开外接负载的测试板，只接电源和 USB。开机自动循环，依次对每个候选脚输出高电平 3 秒、低电平 3 秒，释放后再换脚。每组 12 秒，5 组共 60 秒。脚本跳过 GPIO5、12、23，不加载换水控制，不切换 LDO 电压域。
+
+| 日志组号 | 前 6 秒 | 后 6 秒 |
+| --- | --- | --- |
+| 1/5 | GPIO9 | GPIO10 |
+| 2/5 | GPIO11 | GPIO17 |
+| 3/5 | GPIO15 | GPIO14 |
+| 4/5 | GPIO19 | GPIO18 |
+| 5/5 | GPIO13 | GPIO22 |
 
 - 在 LuaTools 独立项目中匹配实板 CORE，勾选默认扩展库，脚本列表仅添加上面的 `main.lua`。选择“下载脚本”会替换当前应用。测试板使用 `Luat_V3037_RDA8910_TTS_NOVOLTE_FLOAT` 和 LuaTask V2.4.4，生产项目仍用原来的 V4035 和换水固件 0.8.2。
-- 看到 `project=gk21_led_test version=1.0.0 state=RUNNING` 后，用直流电压档测 LED 插座两端，对照 `phase=HIGH` 和 `phase=LOW` 分别记录至少两轮稳定读数。日志只表示程序写入的电平。电压无变化只能说明本次未观察到与 GPIO12 联动。
-- USB 用户口支持以换行结尾的 `STATUS` 和 `STOP`。停止时拉低并释放 GPIO12，重启后重新开始测试。
+- 看到 `project=gk21_led_test version=1.1.0 state=RUNNING` 后，用直流电压档跨 LED 插座两针测量。电压有变化时记下 `gpio`、`phase` 和读数。日志只表示程序写入的电平，跨脚切换时还要考虑上一脚释放的影响。
+- USB 用户口命令以换行结尾。`STATUS` 查询当前阶段，`PIN 9` 固定复测 GPIO9（仅接受表内编号），`SCAN` 从第一组重新扫描。`STOP` 拉低并释放当前脚，停止后须重启才会再次扫描。接回负载前应先恢复对应的业务固件。
 
 ## 网站入口
 

@@ -1,38 +1,51 @@
 -- Simulate the separate LED diagnostic entry point, with no physical I/O.
 local root = arg[1] or "."
 local output = print
-local function boot(fail_timer)
-    local f = {now = 0, writes = {}, lines = {}, wrong_pin = false, timers = 0}
-    local function check(pin)
-        if pin ~= 12 then f.wrong_pin = true; error("unexpected GPIO") end
+local gpio = {9, 10, 11, 17, 15, 14, 19, 18, 13, 22}
+local physical = {52, 54, 55, 50, 31, 32, 37, 38, 43, 7}
+local allowed = {}
+for _, pin in ipairs(gpio) do allowed[pin] = true end
+
+local function boot(fault, at)
+    local f = {now = 0, setups = 0, writes = 0, timers = 0, lines = {}}
+    -- Keep failures observable even if the firmware catches an exception.
+    local function check(ok)
+        if not ok then f.invalid = true; error("unexpected hardware access") end
     end
-    pio = {P0_12 = 12, pin = {
+    pio = {pin = {
         setval = function(value, pin)
-            check(pin)
-            f.writes[#f.writes+1] = {value, f.now}
+            check(pin ~= nil and pin == f.pin and (value == 0 or value == 1))
+            f.writes, f.level = f.writes + 1, value
         end,
-        close = function(pin) check(pin); f.closed = true end
+        close = function(pin)
+            check(pin ~= nil and pin == f.pin and f.level == 0)
+            if fault == "close" and f.setups == at then return false end
+            f.pin = nil
+        end
     }}
+    for i = 0, 31 do pio["P0_" .. i] = i end
     package.loaded.pins = {setup = function(pin, initial)
-        check(pin)
-        assert(initial == 0)
+        check(not f.pin and initial == 0 and allowed[pin])
+        f.setups, f.pin, f.level = f.setups + 1, pin, nil
+        if fault == "setup" and f.setups == at then return nil end
         return function() end
     end}
     package.loaded.sys = {
         init = function() end, run = function() end,
         timerStart = function(fn, ms)
             f.timers = f.timers + 1
+            f.callback = fn
             f.tick = function() f.now = f.now + ms; fn() end
-            if f.timers ~= fail_timer then return f.timers end
+            if fault ~= "timer" or f.timers ~= at then return f.timers end
         end,
-        timerStop = function(id) assert(id == f.timers); f.cancelled = true end
+        timerStop = function(id) check(id == f.timers); f.cancelled = true end
     }
     package.loaded.log = {openTrace = function() end}
     print = function() end
     uart = {USB = 0x81, setup = function(port) assert(port == uart.USB) end,
         on = function(port, event, fn)
             assert(port == uart.USB and event == "receive")
-            f.send = function(s) f.input = s; fn() end
+            f.send = function(s) f.input = s; fn(); return f.lines[#f.lines] end
         end,
         read = function() local s = f.input; f.input = nil; return s end,
         write = function(port, line)
@@ -41,32 +54,84 @@ local function boot(fail_timer)
         end
     }
     dofile(root .. "/diagnostics/led/main.lua")
+    function f.advance(n)
+        for i = 1, n do f.tick() end
+    end
+    function f.check_stopped(state)
+        local writes, timers, setups = f.writes, f.timers, f.setups
+        if f.tick then f.tick() end -- deliberately deliver a cancelled callback
+        f.send("PIN 9\r\nSCAN\n")
+        local line = f.send("STATUS\n")
+        assert(line:find("state=" .. state) and not f.invalid)
+        assert(f.writes == writes and f.timers == timers and f.setups == setups)
+        assert(f.level == 0)
+        if fault ~= "close" then assert(not f.pin) end
+        if state == "STOPPED" then
+            assert(f.cancelled and not line:match("gpio=%d") and line:find("phase=UNKNOWN"))
+        end
+    end
     return f
 end
 
 local f = boot()
-for i = 1, 7 do
-    local expected = i % 2
-    assert(#f.writes == i and f.writes[i][1] == expected)
-    assert(f.writes[i][2] == (i-1)*3000)
-    assert(f.lines[i]:find("phase=" .. (expected == 1 and "HIGH" or "LOW") .. " hold_ms=3000"))
-    if i < 7 then f.tick() end
+local phases = 2 * #gpio
+for i = 0, 2 * phases do
+    if i > 0 then f.tick() end
+    local index, level = math.floor(i / 2) % #gpio + 1, 1 - i % 2
+    assert(f.now == i * 3000 and f.pin == gpio[index] and f.level == level and not f.invalid)
+    local report = assert(f.lines[#f.lines]:match("^LED (.*)\r\n$"))
+    local values = {}
+    for k, v in report:gmatch("([%w_]+)=(%S+)") do values[k] = v end
+    assert(values.project == "gk21_led_test" and values.version == "1.1.0" and values.state == "RUNNING")
+    assert(tonumber(values.gpio) == gpio[index] and tonumber(values.physical) == physical[index])
+    assert(values.phase == (level == 1 and "HIGH" or "LOW") and values.hold_ms == "3000")
+    assert(values.index == index .. "/10" and tonumber(values.cycle) == math.floor(i / phases) + 1)
+    assert(values.mode == "SCAN" and values.group == math.ceil(index / 2) .. "/5")
+    f.send("STA")
+    assert(f.send("TUS\r\n") == "OK STATUS " .. report .. "\r\n")
 end
-f.send("FILL\r\nDRAIN\nSTA")
-f.send("TUS\r\n")
-assert(f.lines[#f.lines]:match("^OK STATUS project=gk21_led_test .*state=RUNNING gpio=12 physical=53 phase=HIGH"))
-assert(#f.writes == 7 and not f.wrong_pin)
-f.send("ST")
-f.send("OP\r\n")
-assert(f.lines[#f.lines]:match("^OK STOP") and f.cancelled and f.closed)
-f.tick()
-assert(#f.writes == 8 and f.writes[8][1] == 0 and not f.wrong_pin)
-for _, failure in ipairs({1, 3}) do
-    f = boot(failure)
-    for i = 2, failure do f.tick() end
-    assert(f.closed and f.writes[#f.writes][1] == 0 and not f.wrong_pin)
-    f.tick()
-    f.send("STATUS\n")
-    assert(f.lines[#f.lines]:find("state=ERROR") and #f.writes == failure+1)
+local writes = f.writes
+for _, cmd in ipairs({"START", "FILL", "DRAIN", "PROBE", "RESET", "PIN 5", "PIN 12", "PIN 23", "PIN 9x", "PIN 000000000009x"}) do
+    assert(f.send(cmd .. "\n"):match("^ERROR") and f.writes == writes and not f.invalid)
 end
-output("LED test passed: 3s HIGH/LOW, USB status/stop, pin isolation, timer failure and late callbacks")
+
+local function switch(cmd)
+    local stale = f.callback
+    assert(f.send(cmd .. "\r\n") == "OK " .. cmd .. "\r\n")
+    local n, t = f.writes, f.timers
+    stale()
+    assert(f.writes == n and f.timers == t and not f.invalid)
+end
+for _, pin in ipairs(gpio) do
+    switch("PIN " .. pin)
+    local start = f.now
+    for i = 0, 4 do
+        if i > 0 then f.tick() end
+        assert(f.pin == pin and f.level == 1 - i % 2 and f.now == start + 3000 * i)
+        assert(f.send("STATUS\n"):find("gpio=" .. pin .. " .*hold_ms=3000 .*mode=PIN"))
+    end
+end
+switch("SCAN")
+local start = f.now
+f.advance(phases)
+assert(f.now == start + 60000 and f.pin == gpio[1] and f.level == 1 and not f.invalid)
+
+for i = 1, phases do
+    f = boot()
+    f.advance(i - 1)
+    f.send("ST")
+    assert(f.send("OP\r\n"):match("^OK STOP"))
+    f.check_stopped("STOPPED")
+    f = boot("timer", i)
+    f.advance(i - 1)
+    f.check_stopped("ERROR")
+end
+for i = 1, #gpio do
+    for _, fault in ipairs({"close", "setup"}) do
+        f = boot(fault, i)
+        f.advance(fault == "close" and 2 * i or 2 * (i - 1))
+        assert(f.setups == i)
+        f.check_stopped("ERROR")
+    end
+end
+output("LED scan passed: 60s loop, 3s phases, PIN selection, isolation, USB STOP, stale callbacks and failures")

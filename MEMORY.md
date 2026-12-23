@@ -4,7 +4,7 @@
 
 Air724UG 测试板（V3037）只接电源和 USB，运行 `gk21_led_test 1.3.0`。串口确认 `mode=VMMC gpio=none`，仅切换 VMMC，通断各 3 秒。用户实测“纸巾余量”旁的测点约 3V 和 0V 交替，确认有效。开启用 `pmd.ldoset(13, pmd.LDO_VMMC)`，关闭用 `pmd.ldoset(0, pmd.LDO_VMMC)`。这是 GPIO24–28 的共享电压域，控制此测点无需逐个操作 GPIO。
 
-外接 LED 插座两针在本次测试中始终约 3.9V，未随 VMMC 切换，控制方式待查。GPIO12 对应板载灯。仅确认空载电压，未验证带载能力。独立测试脚本见 [diagnostics/led/main.lua](diagnostics/led/main.lua)，生产换水固件保持 0.8.2。
+[定位图 E 点](docs/gk21-voltage-map.md)为底边右侧六针 LED 接口。最外两针间上电即约 3.9 V，按用户决定标为**常驻约 4 V**，停止排查，不用作可控电源。VMMC、VLCD、RGB_IB0 与已测 GPIO 均未使该读数出现通断。GPIO12 对应板载灯。仅确认空载电压，未验证带载能力。[独立测试脚本](diagnostics/led/main.lua) 1.6.0 默认仅采样模组 VBAT，已发送 STOP。生产换水固件保持 0.8.2。
 
 ## 2026-09-13：0.8.0允许同时补水和放水
 

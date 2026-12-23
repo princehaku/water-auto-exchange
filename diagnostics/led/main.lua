@@ -1,6 +1,6 @@
 -- Standalone Air724UG test. Do not load the water controller or netLed here.
 PROJECT = "gk21_led_test"
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 
 local sys = require "sys"
 local log = require "log"
@@ -36,8 +36,8 @@ local find = {
 }
 local sequences = {SCAN=scan, FIND=find}
 local hold_ms = 3000
-local state, mode, candidates = "STOPPED", "FIND", find
-local index, cycle = 1, 1
+local state, mode, candidates = "STOPPED", "BASE", find
+local index, cycle = 1, 0
 local pin, level, timer, rail, fixed
 local uart2_closed, released_phase = false, false
 local active = {}
@@ -47,7 +47,22 @@ local function report(line)
     uart.write(uart.USB, line .. "\r\n")
 end
 
+-- Same VBAT source as LuaTask V2.4.4 misc.getVbatt(). This is the module
+-- supply monitor, not an ADC connected to the six-pin header.
+local function read_vbat()
+    if type(pmd.libScriptInit) == "function" then pmd.libScriptInit() end
+    local _, mv = pmd.param_get()
+    if type(mv) == "number" and mv > 0 and mv < 10000 then return math.floor(mv) end
+end
+
 local function status()
+    if mode == "BASE" then
+        local ok, mv = pcall(read_vbat)
+        local running = state == "RUNNING"
+        return string.format("project=%s version=%s state=%s mode=BASE phase=%s hold_ms=%d gpio=none domain=none cycle=%d vbat_mv=%s",
+            PROJECT, VERSION, state, running and "SAMPLE" or "IDLE", running and hold_ms or 0,
+            cycle, ok and mv or "unknown")
+    end
     if direct[mode] then
         local phase = state == "ERROR" and "UNKNOWN" or (rail and "ON" or "OFF")
         local duration = state == "RUNNING" and not fixed and hold_ms or 0
@@ -159,7 +174,9 @@ end
 
 local function advance()
     if state ~= "RUNNING" then return end
-    if direct[mode] then
+    if mode == "BASE" then
+        cycle = cycle + 1
+    elseif direct[mode] then
         -- A new AUTO run starts with a full ON interval, even if already on.
         if fixed == "ON" or (not fixed and (cycle == 0 or not rail)) then
             select_rail(direct[mode])
@@ -189,6 +206,12 @@ local function command(cmd)
     if cmd == "STATUS" then return report("OK STATUS " .. status()) end
     if cmd == "STOP" then return report(stop() and "OK STOP stopped" or "ERROR STOP cleanup_failed") end
     if state ~= "RUNNING" then return report("ERROR restart_required") end
+    if cmd == "BASE" then
+        if not stop() then return report("ERROR BASE cleanup_failed") end
+        state, mode, fixed, cycle = "RUNNING", "BASE", nil, 0
+        advance()
+        return report("OK BASE")
+    end
     local name, action = cmd:match("^(%w+) (%u+)$")
     if direct[name] and (action == "ON" or action == "OFF" or action == "AUTO") then
         -- Holding the current phase must not pulse the supply.

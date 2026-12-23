@@ -11,8 +11,9 @@ for _, pin in ipairs(gpio) do rail[pin] = pin <= 4 and "VLCD" or "VMMC" end
 
 for i = 1, 4 do rail[find[i]] = fixed end
 
-local function power_up(fault, at)
-    local f = {now = 0, setups = 0, writes = 0, timers = 0, switches = 0, uart_closes = 0}
+local function base_up(fault, at)
+    local f = {now = 0, setups = 0, writes = 0, timers = 0, switches = 0, uart_closes = 0,
+               vbat = 3895, reads = 0, inits = 0}
     function f.inject(kind, point) fault, at = kind, point end
     -- Keep failures observable even if the firmware catches an exception.
     local function check(ok)
@@ -40,6 +41,16 @@ local function power_up(fault, at)
             if fault == "on" and domain == at then return false end
         end
     end}
+    if fault ~= "no_init" then
+        function pmd.libScriptInit() f.inits = f.inits + 1 end
+    end
+    if fault ~= "no_read" then
+        function pmd.param_get()
+            f.reads = f.reads + 1
+            if fault == "read" then error("VBAT unavailable") end
+            return 74, f.vbat, 4050
+        end
+    end
     if fault ~= "missing" then pmd.LDO_VBACKLIGHT_R = "IB0" end
     pmd.LDO_VBACKLIGHT_G, pmd.LDO_VBACKLIGHT_B, pmd.LDO_VBACKLIGHT_W = "IB1", "IB2", "IB3"
     function f.powered(pin)
@@ -102,7 +113,7 @@ local function power_up(fault, at)
     function f.check_stopped(state)
         local writes, timers, setups, switches = f.writes, f.timers, f.setups, f.switches
         if f.callback then f.callback() end -- deliberately deliver a cancelled callback
-        f.send("PIN 0\r\nSCAN\nFIND\nVMMC ON\nVMMC OFF\nVMMC AUTO\nIB0 ON\nVLCD ON\nLCD AUTO\n")
+        f.send("BASE\nPIN 0\r\nSCAN\nFIND\nVMMC ON\nVMMC OFF\nVMMC AUTO\nIB0 ON\nVLCD ON\nLCD AUTO\n")
         local line = f.send("STATUS\n")
         assert(line:find("state=" .. state) and not f.invalid)
         assert(f.writes == writes and f.timers == timers and f.setups == setups)
@@ -112,7 +123,9 @@ local function power_up(fault, at)
         if state == "STOPPED" then
             assert(not line:match("gpio=%d"))
             local mode = line:match("mode=(%S+)")
-            if steps[mode] or mode == "LCD" then
+            if mode == "BASE" then
+                assert(line:find("phase=IDLE hold_ms=0 gpio=none domain=none"))
+            elseif steps[mode] or mode == "LCD" then
                 assert(line:find("phase=OFF") and line:find("domain=" .. mode) and line:find("hold_ms=0"))
             else
                 assert(line:find("phase=UNKNOWN") and line:find("domain=none"))
@@ -127,15 +140,69 @@ local function switch(cmd)
     local stale = f.callback
     f.lcd = cmd:match("^LCD ") ~= nil
     assert(f.send(cmd .. "\r\n") == "OK " .. cmd .. "\r\n")
-    local n, t, s = f.writes, f.timers, f.switches
+    local n, t, s, r = f.writes, f.timers, f.switches, f.reads
     stale()
-    assert(f.writes == n and f.timers == t and f.switches == s and not f.invalid)
+    assert(f.writes == n and f.timers == t and f.switches == s and f.reads == r and not f.invalid)
+end
+
+local function sample(cycle, mv)
+    return "project=gk21_led_test version=1.6.0 state=RUNNING mode=BASE phase=SAMPLE"
+        .. " hold_ms=3000 gpio=none domain=none cycle=" .. cycle .. " vbat_mv=" .. mv
+end
+
+local function untouched()
+    assert(not f.invalid and f.uart_closes == 0 and f.writes == 0 and f.switches == 0 and f.setups == 0)
+end
+
+f = base_up()
+assert(f.inits > 0 and f.reads == 1 and f.report == sample(1, 3895))
+local pending = f.callback
+for _, mv in ipairs({3901, 0, -1, "bad", 3840}) do
+    f.vbat = mv
+    local expected = type(mv) == "number" and mv > 0 and mv or "unknown"
+    assert(f.send("STATUS\n") == "OK STATUS " .. sample(1, expected) .. "\r\n")
+    assert(f.active and f.callback == pending and f.timers == 1)
+end
+assert(f.reads == 6)
+for i = 2, 5 do
+    f.vbat = 3900 + i
+    f.tick()
+    assert(f.now == 3000 * (i - 1) and f.report == sample(i, f.vbat))
+end
+assert(f.send("STOP\n"):match("^OK STOP"))
+f.check_stopped("STOPPED")
+untouched()
+for _, fault in ipairs({"no_init", "no_read", "read"}) do
+    f = base_up(fault)
+    local expected = fault == "no_init" and 3895 or "unknown"
+    assert(f.report == sample(1, expected))
+    f.tick()
+    assert(f.report == sample(2, expected) and f.active)
+    untouched()
+end
+f = base_up("timer", 1)
+f.check_stopped("ERROR")
+untouched()
+
+f = base_up()
+switch("PIN 25")
+assert(f.pin == 25 and f.level == 1 and f.power == "VMMC")
+switch("BASE")
+assert(not f.pin and f.level == 0 and not f.power and f.report == sample(1, 3895))
+f.tick()
+assert(f.report == sample(2, 3895) and not f.invalid and f.uart_closes == 0)
+
+-- The FIND regression tests count timer IDs from entry into that mode.
+local function power_up(fault, at)
+    local board = base_up(fault, fault == "timer" and at + 1 or at)
+    board.send("FIND\n")
+    return board
 end
 
 local function check_supply(domain, on, auto)
     local line = f.send("STATUS\n")
     assert(line == "OK STATUS " .. f.report .. "\r\n")
-    assert(line:find("version=1.5.0 state=RUNNING", 1, true) and line:find("mode=" .. domain) and line:find("domain=" .. domain))
+    assert(line:find("version=1.6.0 state=RUNNING", 1, true) and line:find("mode=" .. domain) and line:find("domain=" .. domain))
     assert(line:find("gpio=none") and line:find(on and "phase=ON" or "phase=OFF"))
     assert(f.power == (on and domain or nil) and not f.invalid and f.active == auto)
     assert(line:find(auto and "hold_ms=3000" or "hold_ms=0"))
@@ -228,7 +295,7 @@ local function check_scan(mode, pins, pads)
             assert(f.switches == initial_switches + 2 * math.floor(i / 10))
         end
         assert(f.powered(pin) and values.domain == rail[pin])
-        assert(values.project == "gk21_led_test" and values.version == "1.5.0" and values.state == "RUNNING")
+        assert(values.project == "gk21_led_test" and values.version == "1.6.0" and values.state == "RUNNING")
         assert(tonumber(values.gpio) == pin and tonumber(values.physical) == pads[index])
         assert(values.phase == (released and "RELEASED" or level == 1 and "HIGH" or "LOW") and values.hold_ms == "3000")
         assert(values.index == index .. "/" .. #pins and tonumber(values.cycle) == math.floor(i / phases) + 1)
@@ -323,4 +390,4 @@ end
 check_rail(power_up, "VMMC", 5, 6)
 check_rail(boot, "VLCD", 1, 5)
 check_rail(boot, "VMMC", 6, 10)
-output("LED test passed: FIND, UART2, LOW/release, SCAN, PIN, LCD/IB0/VMMC, STOP and failures")
+output("LED test passed: BASE/VBAT, FIND, UART2, LOW/release, SCAN, PIN, LCD/IB0/VMMC, STOP and failures")

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 740" width="1120" height="740" role="img" aria-labelledby="title desc">
   <title id="title">GK21 板端实测电压定位图</title>
-  <desc id="desc">正面视角。DO2 为 12 V，右上接线座原标 12 V IN，右上侧小座 3 V，右下侧四针座 2 V，底部 LED 口 3.7 V，出纸电机口 6 V。供电方向及测量针脚待核。</desc>
+  <desc id="desc">正面视角。DO2 为 12 V，右上接线座原标 12 V IN，右上侧小座 3 V，右下侧四针座 2 V，底部 LED 六针口最外两针间上电后常驻约 4 V，不用作可控电源。出纸电机口 6 V。</desc>
   <style>
     text {font-family: "Noto Sans CJK SC","Microsoft YaHei",sans-serif;fill:#183747;font-size:20px}
     .heading {font-weight:700;font-size:30px}
@@ -74,8 +74,8 @@
     <text class="volt" x="251" y="148">12 V</text>
     <text class="name" x="238" y="589">F　出纸电机</text>
     <text class="volt" x="238" y="622">6 V</text>
-    <text class="name" x="661" y="589">E　LED 接口</text>
-    <text class="volt" x="661" y="622">3.7 V</text>
+    <text class="name" x="661" y="589">E　LED 六针口（最外两针）</text>
+    <text class="volt warn" x="661" y="622">常驻约 4 V</text>
   </g>
   <text class="name" x="768" y="107" text-anchor="middle">B　右上接线座</text>
   <text class="volt warn" x="768" y="141" text-anchor="middle">12 V IN *</text>

@@ -1,6 +1,6 @@
 -- Standalone Air724UG test. Do not load the water controller or netLed here.
 PROJECT = "gk21_led_test"
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 
 local sys = require "sys"
 local log = require "log"
@@ -8,10 +8,14 @@ local pins = require "pins"
 log.openTrace(true)
 sys.init(0, 0)
 
--- Unloaded bench test only. Never enable both test supplies together.
+-- Unloaded bench test only. VLCD and VMMC are never enabled together.
 -- LuaTask V2.4.4 pins.lua: VLCD step 2 (~1.83 V), VMMC step 13 (~3.05 V).
 local lcd = {name="VLCD", step=2}
 local mmc = {name="VMMC", step=13}
+-- RGB_IB0 is a current sink. Use only the lowest nonzero backlight setting.
+local ib0 = {name="IB0", step=1}
+local display = {name="LCD", channels={lcd, ib0}}
+local direct = {LCD=display, VLCD=lcd, IB0=ib0, VMMC=mmc}
 local candidates = {
     {gpio=0, physical=41, rail=lcd},  {gpio=1, physical=58, rail=lcd},
     {gpio=2, physical=40, rail=lcd},  {gpio=3, physical=39, rail=lcd},
@@ -20,10 +24,11 @@ local candidates = {
     {gpio=27, physical=25, rail=mmc}, {gpio=28, physical=26, rail=mmc}
 }
 local hold_ms = 3000
--- Start with the shared supply alone. GPIO scans require an explicit command.
-local state, mode = "STOPPED", "VMMC"
+-- No display bus commands or GPIO writes in the power-only test.
+local state, mode = "STOPPED", "LCD"
 local index, cycle = 1, 0
 local pin, level, timer, rail, fixed
+local active = {}
 
 local function report(line)
     print(line)
@@ -31,11 +36,11 @@ local function report(line)
 end
 
 local function status()
-    if mode == "VMMC" then
+    if direct[mode] then
         local phase = state == "ERROR" and "UNKNOWN" or (rail and "ON" or "OFF")
         local duration = state == "RUNNING" and not fixed and hold_ms or 0
-        return string.format("project=%s version=%s state=%s mode=VMMC phase=%s hold_ms=%d gpio=none domain=VMMC cycle=%d",
-            PROJECT, VERSION, state, phase, duration, cycle)
+        return string.format("project=%s version=%s state=%s mode=%s phase=%s hold_ms=%d gpio=none domain=%s cycle=%d",
+            PROJECT, VERSION, state, mode, phase, duration, mode, cycle)
     end
     local phase = level == 1 and "HIGH" or level == 0 and "LOW" or "UNKNOWN"
     local item = candidates[index]
@@ -62,8 +67,12 @@ local function release()
 end
 
 local function power_off()
-    if not rail then return true end
-    if not attempt(pmd.ldoset, 0, rail.id) then return false end
+    -- Turn off the sink before removing LCD power, even after partial startup.
+    -- Attempt all outstanding channels and retain failures for a later STOP.
+    for i = #active, 1, -1 do
+        if attempt(pmd.ldoset, 0, active[i].id) then table.remove(active, i) end
+    end
+    if #active > 0 then return false end
     rail = nil
     return true
 end
@@ -71,9 +80,12 @@ end
 local function select_rail(next_rail)
     if rail == next_rail then return end
     assert(power_off(), "LDO off failed")
-    -- Record ownership before the call so cleanup covers partial failures.
     rail = next_rail
-    assert(pmd.ldoset(rail.step, rail.id) ~= false, "LDO on failed")
+    for _, channel in ipairs(rail.channels or {rail}) do
+        -- A failed call may have already changed the hardware.
+        active[#active + 1] = channel
+        assert(pmd.ldoset(channel.step, channel.id) ~= false, channel.name .. " on failed")
+    end
 end
 
 local function cancel_timer()
@@ -121,13 +133,13 @@ end
 
 local function advance()
     if state ~= "RUNNING" then return end
-    if mode == "VMMC" then
+    if direct[mode] then
         -- A new AUTO run starts with a full ON interval, even if already on.
         if fixed == "ON" or (not fixed and (cycle == 0 or not rail)) then
-            select_rail(mmc)
+            select_rail(direct[mode])
             cycle = cycle + 1
         else
-            assert(power_off(), "VMMC off failed")
+            assert(power_off(), mode .. " off failed")
         end
     else
         advance_gpio()
@@ -151,15 +163,16 @@ local function command(cmd)
     if cmd == "STATUS" then return report("OK STATUS " .. status()) end
     if cmd == "STOP" then return report(stop() and "OK STOP stopped" or "ERROR STOP cleanup_failed") end
     if state ~= "RUNNING" then return report("ERROR restart_required") end
-    if cmd == "VMMC ON" or cmd == "VMMC OFF" or cmd == "VMMC AUTO" then
+    local name, action = cmd:match("^(%w+) (%u+)$")
+    if direct[name] and (action == "ON" or action == "OFF" or action == "AUTO") then
         -- Holding the current phase must not pulse the supply.
-        if mode == "VMMC" then
+        if mode == name then
             assert(cancel_timer(), "timer stop failed")
         elseif not stop() then
-            return report("ERROR VMMC cleanup_failed")
+            return report("ERROR " .. name .. " cleanup_failed")
         end
-        state, mode, cycle = "RUNNING", "VMMC", 0
-        fixed = cmd ~= "VMMC AUTO" and cmd:sub(6) or nil
+        state, mode, cycle = "RUNNING", name, 0
+        fixed = action ~= "AUTO" and action or nil
         advance()
         return report("OK " .. cmd)
     end
@@ -167,7 +180,7 @@ local function command(cmd)
     for i, item in ipairs(candidates) do
         if cmd == "PIN " .. item.gpio then target = i end
     end
-    if not target and cmd ~= "SCAN" then return report("ERROR use STATUS, STOP, VMMC ON/OFF/AUTO, SCAN or PIN <candidate>") end
+    if not target and cmd ~= "SCAN" then return report("ERROR invalid or unavailable command") end
     if not stop() then return report("ERROR mode_change cleanup_failed") end
     fixed = nil
     mode, index, cycle = target and "PIN" or "SCAN", target or 1, 1
@@ -198,6 +211,12 @@ guarded(function()
     lcd.id = assert(pmd.LDO_VLCD, "VLCD unavailable")
     mmc.id = assert(pmd.LDO_VMMC, "VMMC unavailable")
     assert(lcd.id ~= mmc.id, "invalid LDO ids")
+    ib0.id = pmd.LDO_VBACKLIGHT_R
+    if not ib0.id or ib0.id == lcd.id or ib0.id == mmc.id then
+        direct.LCD, direct.IB0 = nil, nil
+        mode = "VLCD"
+        print("LED IB0 unavailable; testing VLCD only")
+    end
     assert(uart.USB == 0x81, "USB unavailable")
     assert(uart.setup(uart.USB, 0, 0, uart.PAR_NONE, uart.STOP_1) ~= false, "USB setup failed")
     assert(uart.on(uart.USB, "receive", function() guarded(receive) end) ~= false, "USB receive failed")

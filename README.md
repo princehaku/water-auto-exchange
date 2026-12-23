@@ -77,28 +77,41 @@ build/firmware/water-ca.crt
 
 历史诊断源码与测试保留，不在新版启动路径中。快速接续见 [项目记忆](MEMORY.md)，完整记录见 [AGENTS.md](AGENTS.md)、[连接与诊断历史](docs/diagnostic-history.md)、[板级控制分析](docs/board-control-analysis.md)。
 
-## 纸巾余量 3V 与外接 LED 插座供电测试
+## 显示屏供电、背光与纸巾余量 3V 测试
 
-[独立测试脚本 1.3.0](diagnostics/led/main.lua) 上电默认只切换 VMMC，开 3 秒、关 3 秒，不扫描 GPIO。用户空载实测“纸巾余量”旁的测点随之在约 3V 和 0V 间切换。外接 LED 插座两针始终约 3.9V，供电控制方式仍待确认。日志中的 `phase` 表示软件操作，带载能力尚未验证。
+[独立测试脚本 1.4.0](diagnostics/led/main.lua) 上电默认进入 `LCD` 模式，开 3 秒、关 3 秒，循环执行。先开启 VLCD，再将 RGB_IB0 背光设为最低非零档，关闭时顺序相反。若底层缺少独立的背光控制编号，自动改为只测 VLCD。默认不扫描 GPIO，不初始化屏幕或发送显示数据。
+
+```lua
+pmd.ldoset(2, pmd.LDO_VLCD)         -- 开屏幕供电，标称约 1.83 V
+pmd.ldoset(1, pmd.LDO_VBACKLIGHT_R) -- 开 RGB_IB0 背光
+-- 保持 3 秒
+pmd.ldoset(0, pmd.LDO_VBACKLIGHT_R) -- 关背光
+pmd.ldoset(0, pmd.LDO_VLCD)         -- 关屏幕供电，保持 3 秒后重复
+```
+
+[合宙 Air724UG 硬件设计手册第 42–43 页](https://docs.openluat.com/air724ug/product/file/Air724UG_%E7%A1%AC%E4%BB%B6%E8%AE%BE%E8%AE%A1%E6%89%8B%E5%86%8C_V3.7.pdf#page=42) 的背光示例使用 RGB_IB0 控制电流，正端可常接 VBAT。板上六针“LED接口”与这两路的连接待实测。日志中的 `phase` 表示软件操作，不能据此确定插座电压或带载能力。
+
+1.3.0 只切换 VMMC 时，用户空载实测“纸巾余量”旁的测点在约 3V 和 0V 间切换，跨六针“LED接口”最外侧两针始终约 3.9V。用 `VMMC AUTO` 可复测。
 
 ```lua
 pmd.ldoset(13, pmd.LDO_VMMC) -- 开启，标称 3.054 V
 pmd.ldoset(0, pmd.LDO_VMMC)  -- 关闭
 ```
 
-测试时只接电源和 USB。USB 用户口命令以换行结尾，重启后恢复 VMMC 自动循环。
+测试时只接电源和 USB。USB 用户口命令以换行结尾，重启后恢复默认显示屏测试。
 
 | 命令 | 作用 |
 | --- | --- |
 | `STATUS` | 查询模式、阶段和循环次数 |
-| `VMMC ON` / `VMMC OFF` | 保持供电开启或关闭，停止自动计时 |
-| `VMMC AUTO` | 从开启阶段恢复 3 秒通、3 秒断 |
+| `LCD AUTO` | 同时测试屏幕供电和背光，开 3 秒、关 3 秒 |
+| `VLCD AUTO` / `IB0 AUTO` / `VMMC AUTO` | 仅循环测试指定一路，开 3 秒、关 3 秒 |
+| 将 `AUTO` 换成 `ON` 或 `OFF` | 保持指定模式开启或关闭，停止自动计时 |
 | `SCAN` / `PIN 24` | 改为下表的顺序扫描或单脚复测，仅接受表内编号 |
 | `STOP` | 停止测试，释放活动引脚并关闭测试供电，重启后才可再次运行 |
 
 ### 早期排查与可选 GPIO 扫描
 
-现场用 1.0.0 切换 GPIO12 时，板载灯亮灭正常，万用表跨外接 LED 插座两针测得亮、灭时都约 3.7 V。这个空载结果只说明未观察到与板载灯同步的变化，插座的控制方式仍待确认。
+现场用 1.0.0 切换 GPIO12 时，板载灯亮灭正常，万用表跨外接 LED 插座最外侧两针测得亮、灭时都约 3.7 V。这个空载结果只说明未观察到与板载灯同步的变化，插座的控制方式仍待确认。
 
 1.1.0 扫描 GPIO9、10、11、17、15、14、19、18、13、22，现场反馈插座电压未见变化。下一批跳过这些脚、板载灯 GPIO12 和补排水 GPIO23、5。
 
@@ -115,7 +128,7 @@ pmd.ldoset(0, pmd.LDO_VMMC)  -- 关闭
 GPIO0–4 使用 VLCD 档位 2，GPIO24–28 使用 VMMC 档位 13。按 [合宙 GPIO 说明](https://docs.openluat.com/luatos_air/pins/) 和本机 LuaTask V2.4.4 的 `pins.lua` 配置。程序在换域时先释放引脚，再关闭上一域并启用下一域。如果电压只在 GPIO0、24 开始时变化，应单脚复测，区分整组供电变化与该脚高低电平的影响。
 
 - 在 LuaTools 独立项目中匹配实板 CORE，勾选默认扩展库，脚本列表仅添加上面的 `main.lua`。选择“下载脚本”会替换当前应用。测试板使用 `Luat_V3037_RDA8910_TTS_NOVOLTE_FLOAT` 和 LuaTask V2.4.4，生产项目仍用原来的 V4035 和换水固件 0.8.2。
-- 默认诊断状态为 `project=gk21_led_test version=1.3.0 state=RUNNING mode=VMMC`。用直流电压档测量时记录测点、`phase` 和读数，扫描时另记 `gpio`。接回负载前应先恢复对应的业务固件。
+- 本次测试板启动状态为 `project=gk21_led_test version=1.4.0 state=RUNNING mode=LCD`。用直流电压档测量时记录测点、`phase` 和读数，扫描时另记 `gpio`。接回负载前应先恢复对应的业务固件。
 
 ## 网站入口
 

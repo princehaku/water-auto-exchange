@@ -3,32 +3,41 @@ local root = arg[1] or "."
 local output = print
 local gpio = {0, 1, 2, 3, 4, 24, 25, 26, 27, 28}
 local physical = {41, 58, 40, 39, 57, 27, 29, 30, 25, 26}
+local steps = {VLCD = 2, VMMC = 13, IB0 = 1}
 local rail = {}
 for _, pin in ipairs(gpio) do rail[pin] = pin <= 4 and "VLCD" or "VMMC" end
 
 local function power_up(fault, at)
-    local f = {now = 0, setups = 0, writes = 0, timers = 0, lines = {}, switches = 0}
+    local f = {now = 0, setups = 0, writes = 0, timers = 0, switches = 0, lcd = true}
     function f.inject(kind, point) fault, at = kind, point end
     -- Keep failures observable even if the firmware catches an exception.
     local function check(ok)
         if not ok then f.invalid = true; error("unexpected hardware access") end
     end
     pmd = {LDO_VLCD = "VLCD", LDO_VMMC = "VMMC", ldoset = function(value, domain)
-        check(domain == "VMMC" or domain == "VLCD")
-        if domain == "VLCD" then f.lcd = true end
+        check(steps[domain])
+        f[domain] = true
         f.switches = f.switches + 1
         if value == 0 then
             check(not f.pin or f.close_failed)
+            if domain == "IB0" then f.ib_off = true end
+            if domain == "VLCD" and f.power == "LCD" then check(f.ib_off) end
             if fault == "off" and domain == at then return false end
-            if f.power == domain then f.power = nil end
+            if f.power == "LCD" then
+                check(domain == "IB0" or domain == "VLCD")
+                f.power = domain == "IB0" and "VLCD" or "IB0"
+            elseif f.power == domain then f.power = nil end
         else
-            check((not f.power or f.power == domain) and not f.pin)
-            check((domain == "VLCD" and value == 2) or (domain == "VMMC" and value == 13))
-            f.power = domain -- allow partial power-up on failure
+            local pair = f.lcd and domain == "IB0" and f.power == "VLCD"
+            check((pair or not f.power or f.power == domain) and not f.pin)
+            check(value == steps[domain])
+            if domain == "IB0" then f.ib_off = false end
+            f.power = pair and "LCD" or domain -- allow partial power-up on failure
             if fault == "on" and domain == at then return false end
         end
-        return true
     end}
+    if fault ~= "missing" then pmd.LDO_VBACKLIGHT_R = "IB0" end
+    pmd.LDO_VBACKLIGHT_G, pmd.LDO_VBACKLIGHT_B, pmd.LDO_VBACKLIGHT_W = "IB1", "IB2", "IB3"
     pio = {pin = {
         setval = function(value, pin)
             check(f.power and rail[pin] == f.power and pin == f.pin and (value == 0 or value == 1))
@@ -63,12 +72,12 @@ local function power_up(fault, at)
     uart = {USB = 0x81, setup = function(port) assert(port == uart.USB) end,
         on = function(port, event, fn)
             assert(port == uart.USB and event == "receive")
-            f.send = function(s) f.input = s; fn(); return f.lines[#f.lines] end
+            f.send = function(s) f.input = s; fn(); return f.line end
         end,
         read = function() local s = f.input; f.input = nil; return s end,
         write = function(port, line)
             assert(port == uart.USB)
-            f.lines[#f.lines+1] = line
+            f.line = line
             if line:match("^LED ") then f.report = line:match("^LED (.*)\r\n$") end
         end
     }
@@ -79,17 +88,18 @@ local function power_up(fault, at)
     function f.check_stopped(state)
         local writes, timers, setups, switches = f.writes, f.timers, f.setups, f.switches
         if f.callback then f.callback() end -- deliberately deliver a cancelled callback
-        f.send("PIN 0\r\nSCAN\nVMMC ON\nVMMC OFF\nVMMC AUTO\n")
+        f.send("PIN 0\r\nSCAN\nVMMC ON\nVMMC OFF\nVMMC AUTO\nIB0 ON\nVLCD ON\nLCD AUTO\n")
         local line = f.send("STATUS\n")
         assert(line:find("state=" .. state) and not f.invalid)
         assert(f.writes == writes and f.timers == timers and f.setups == setups)
-        assert(not f.active and f.switches == switches and (fault == "off" or not f.power))
+        assert(not f.active and f.switches == switches and f.power == (fault == "off" and at or nil))
         if setups > 0 then assert(f.level == 0) end
         if fault ~= "close" then assert(not f.pin) end
         if state == "STOPPED" then
             assert(not line:match("gpio=%d"))
-            if line:find("mode=VMMC") then
-                assert(line:find("phase=OFF") and line:find("domain=VMMC") and line:find("hold_ms=0"))
+            local mode = line:match("mode=(%S+)")
+            if steps[mode] or mode == "LCD" then
+                assert(line:find("phase=OFF") and line:find("domain=" .. mode) and line:find("hold_ms=0"))
             else
                 assert(line:find("phase=UNKNOWN") and line:find("domain=none"))
             end
@@ -98,50 +108,86 @@ local function power_up(fault, at)
     return f
 end
 
-local f = power_up()
+local f
 local function switch(cmd)
     local stale = f.callback
+    f.lcd = cmd:match("^LCD ") ~= nil
     assert(f.send(cmd .. "\r\n") == "OK " .. cmd .. "\r\n")
     local n, t, s = f.writes, f.timers, f.switches
     stale()
     assert(f.writes == n and f.timers == t and f.switches == s and not f.invalid)
 end
 
-local function check_vmmc(on, auto)
+local function check_supply(domain, on, auto)
     local line = f.send("STATUS\n")
     assert(line == "OK STATUS " .. f.report .. "\r\n")
-    assert(line:find("version=1.3.0 state=RUNNING", 1, true) and line:find("mode=VMMC") and line:find("domain=VMMC"))
+    assert(line:find("version=1.4.0 state=RUNNING", 1, true) and line:find("mode=" .. domain) and line:find("domain=" .. domain))
     assert(line:find("gpio=none") and line:find(on and "phase=ON" or "phase=OFF"))
-    assert(f.power == (on and "VMMC" or nil) and not f.invalid and f.active == auto)
+    assert(f.power == (on and domain or nil) and not f.invalid and f.active == auto)
     assert(line:find(auto and "hold_ms=3000" or "hold_ms=0"))
     return line
 end
-for i = 0, 6 do
-    if i > 0 then f.tick() end
-    local line = check_vmmc(i % 2 == 0, true)
-    assert(tonumber(line:match("cycle=(%d+)")) == math.floor(i / 2) + 1)
-    assert(f.now == i * 3000)
-end
-for _, cmd in ipairs({"ON", "AUTO", "AUTO", "OFF", "OFF", "ON", "OFF", "AUTO"}) do
-    switch("VMMC " .. cmd)
-    check_vmmc(cmd ~= "OFF", cmd == "AUTO")
+
+f = power_up("missing")
+check_supply("VLCD", true, true)
+for _, cmd in ipairs({"IB0 ON", "IB0 OFF", "IB0 AUTO", "LCD ON", "LCD OFF", "LCD AUTO"}) do
+    assert(f.send(cmd .. "\n"):match("^ERROR") and f.power == "VLCD")
 end
 f.tick()
-check_vmmc(false, true)
-assert(f.setups == 0 and f.writes == 0 and not f.lcd)
-assert(f.send("STOP\n"):match("^OK STOP"))
-f.check_stopped("STOPPED")
+check_supply("VLCD", false, true)
+assert(not f.IB0 and not f.VMMC and f.setups == 0)
 
-for _, fault in ipairs({"timer", "on", "off"}) do
-    f = power_up(fault, fault == "timer" and 1 or "VMMC")
-    if fault == "off" then f.tick() end
-    f.check_stopped("ERROR")
-    assert(f.setups == 0 and not f.lcd)
+for _, domain in ipairs({"LCD", "VLCD", "IB0", "VMMC"}) do
+    f = power_up()
+    if domain ~= "LCD" then switch(domain .. " AUTO") end
+    for i = 0, 6 do
+        if i > 0 then f.tick() end
+        local line = check_supply(domain, i % 2 == 0, true)
+        assert(tonumber(line:match("cycle=(%d+)")) == math.floor(i / 2) + 1)
+        assert(f.now == i * 3000)
+        if domain == "LCD" then assert(f.switches == 2 * (i + 1)) end
+    end
+    for _, cmd in ipairs({"ON", "AUTO", "AUTO", "OFF", "OFF", "ON", "OFF", "AUTO"}) do
+        switch(domain .. " " .. cmd)
+        check_supply(domain, cmd ~= "OFF", cmd == "AUTO")
+    end
+    f.tick()
+    check_supply(domain, false, true)
+    assert(f.send("STOP\n"):match("^OK STOP"))
+    f.check_stopped("STOPPED")
+    assert(f.setups == 0 and f.writes == 0 and (domain == "VMMC" or not f.VMMC))
 end
 
--- Enter GPIO scan after a healthy first VMMC pulse. Keep timer IDs unique.
+for _, domain in ipairs({"VLCD", "IB0", "VMMC"}) do
+    for _, fault in ipairs({"timer", "on", "off"}) do
+        local timer_id = domain == "VMMC" and 2 or 1
+        f = power_up(fault, fault == "timer" and timer_id or domain)
+        if domain == "VMMC" then f.send("VMMC AUTO\n") end
+        if fault == "off" then f.tick() end
+        f.check_stopped("ERROR")
+        assert(f.setups == 0)
+        if fault == "off" then
+            f.inject(nil)
+            local count = f.switches
+            assert(f.send("STOP\n"):match("^OK STOP") and f.switches == count + 1 and not f.power)
+        end
+    end
+end
+
+f = power_up()
+for _, cmd in ipairs({"VMMC ON", "IB0 ON", "VMMC AUTO", "VLCD AUTO", "LCD ON", "IB0 AUTO"}) do
+    switch(cmd)
+    check_supply(cmd:match("^%S+"), true, cmd:find("AUTO") ~= nil)
+end
+f.inject("off", "IB0")
+f.send("VMMC ON\n")
+f.check_stopped("ERROR")
+assert(f.power == "IB0")
+
+-- Enter GPIO scan after a healthy LCD startup. Keep timer IDs unique.
 local function boot(fault, at)
     local scan = power_up()
+    scan.lcd = false
     if fault == "timer" then at = at + scan.timers end
     scan.inject(fault, at)
     scan.send("SCAN\n")
@@ -159,7 +205,7 @@ for i = 0, 2 * phases do
     for k, v in report:gmatch("([%w_]+)=(%S+)") do values[k] = v end
     assert(f.switches == initial_switches + 2 * math.floor(i / 10))
     assert(f.power == rail[gpio[index]] and values.domain == f.power)
-    assert(values.project == "gk21_led_test" and values.version == "1.3.0" and values.state == "RUNNING")
+    assert(values.project == "gk21_led_test" and values.version == "1.4.0" and values.state == "RUNNING")
     assert(tonumber(values.gpio) == gpio[index] and tonumber(values.physical) == physical[index])
     assert(values.phase == (level == 1 and "HIGH" or "LOW") and values.hold_ms == "3000")
     assert(values.index == index .. "/10" and tonumber(values.cycle) == math.floor(i / phases) + 1)
@@ -168,7 +214,8 @@ for i = 0, 2 * phases do
     assert(f.send("TUS\r\n") == "OK STATUS " .. report .. "\r\n")
 end
 local writes, switches = f.writes, f.switches
-local rejected = {"START", "FILL", "DRAIN", "PROBE", "RESET", "PIN 00", "PIN 0x", "PIN 000000000000x"}
+local rejected = {"START", "FILL", "DRAIN", "PROBE", "RESET", "PIN 00", "PIN 0x", "PIN 000000000000x",
+    "IB1 ON", "IB2 AUTO", "IB3 OFF", "IB0 15", "FLASHIB ON"}
 for pin = 0, 31 do
     if not rail[pin] then rejected[#rejected + 1] = "PIN " .. pin end
 end
@@ -190,12 +237,12 @@ switch("SCAN")
 local start = f.now
 f.advance(phases)
 assert(f.now == start + 60000 and f.pin == gpio[1] and f.level == 1 and not f.invalid)
-switch("VMMC ON")
-check_vmmc(true, false)
+switch("IB0 ON")
+check_supply("IB0", true, false)
 switch("PIN 24")
 assert(f.pin == 24 and f.level == 1 and f.active)
 switch("VMMC AUTO")
-check_vmmc(true, true)
+check_supply("VMMC", true, true)
 assert(f.send("STOP\n"):match("^OK STOP"))
 f.check_stopped("STOPPED")
 
@@ -235,4 +282,4 @@ for _, domain in ipairs({"VLCD", "VMMC"}) do
     assert(f.setups == prior + 5)
     f.check_stopped("ERROR")
 end
-output("LED test passed: VMMC-only pulses and holds, VLCD/VMMC scan, PIN, STOP, stale callbacks and failures")
+output("LED test passed: LCD sequencing, VLCD fallback, IB0/VMMC, scan, PIN, STOP, stale callbacks and failures")

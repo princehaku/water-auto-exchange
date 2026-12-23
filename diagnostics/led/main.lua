@@ -1,6 +1,6 @@
 -- Standalone Air724UG test. Do not load the water controller or netLed here.
 PROJECT = "gk21_led_test"
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 local sys = require "sys"
 local log = require "log"
@@ -8,19 +8,21 @@ local pins = require "pins"
 log.openTrace(true)
 sys.init(0, 0)
 
--- Unloaded bench test only. Fixed 1.8 V domain, two candidates per group.
--- GPIO5/23 are water outputs. GPIO12 only toggled the board indicator.
+-- Unloaded bench test only. Never enable both test supplies together.
+-- LuaTask V2.4.4 pins.lua: VLCD step 2 (~1.83 V), VMMC step 13 (~3.05 V).
+local lcd = {name="VLCD", step=2}
+local mmc = {name="VMMC", step=13}
 local candidates = {
-    {gpio=9, physical=52},  {gpio=10, physical=54},
-    {gpio=11, physical=55}, {gpio=17, physical=50},
-    {gpio=15, physical=31}, {gpio=14, physical=32},
-    {gpio=19, physical=37}, {gpio=18, physical=38},
-    {gpio=13, physical=43}, {gpio=22, physical=7}
+    {gpio=0, physical=41, rail=lcd},  {gpio=1, physical=58, rail=lcd},
+    {gpio=2, physical=40, rail=lcd},  {gpio=3, physical=39, rail=lcd},
+    {gpio=4, physical=57, rail=lcd},  {gpio=24, physical=27, rail=mmc},
+    {gpio=25, physical=29, rail=mmc}, {gpio=26, physical=30, rail=mmc},
+    {gpio=27, physical=25, rail=mmc}, {gpio=28, physical=26, rail=mmc}
 }
 local hold_ms = 3000
 local state, mode = "STOPPED", "SCAN"
 local index, cycle = 1, 1
-local pin, level, timer
+local pin, level, timer, rail
 
 local function report(line)
     print(line)
@@ -31,9 +33,10 @@ local function status()
     local phase = level == 1 and "HIGH" or level == 0 and "LOW" or "UNKNOWN"
     local item = candidates[index]
     return string.format("project=%s version=%s state=%s gpio=%s physical=%s phase=%s hold_ms=%d"
-        .. " index=%d/%d cycle=%d group=%d/%d mode=%s",
+        .. " group=%d/%d index=%d/%d cycle=%d mode=%s domain=%s",
         PROJECT, VERSION, state, pin and item.gpio or "none", pin and item.physical or "none",
-        phase, hold_ms, index, #candidates, cycle, math.ceil(index/2), #candidates/2, mode)
+        phase, hold_ms, math.ceil(index/2), #candidates/2, index, #candidates, cycle, mode,
+        rail and rail.name or "none")
 end
 
 local function attempt(fn, ...)
@@ -50,12 +53,29 @@ local function release()
     return low and closed
 end
 
+local function power_off()
+    if not rail then return true end
+    if not attempt(pmd.ldoset, 0, rail.id) then return false end
+    rail = nil
+    return true
+end
+
+local function select_rail(next_rail)
+    if rail == next_rail then return end
+    assert(power_off(), "LDO off failed")
+    -- Record ownership before the call so cleanup covers partial failures.
+    rail = next_rail
+    assert(pmd.ldoset(rail.step, rail.id) ~= false, "LDO on failed")
+end
+
 local function stop()
     state = "STOPPED"
     local pending = timer
     timer = nil
     local cancelled = not pending or attempt(sys.timerStop, pending)
-    if not release() or not cancelled then state = "ERROR" end
+    local released = release()
+    local off = power_off()
+    if not (released and off and cancelled) then state = "ERROR" end
     return state == "STOPPED"
 end
 
@@ -78,6 +98,7 @@ local function advance()
         cycle = cycle + 1
     end
     if not pin then
+        select_rail(candidates[index].rail)
         pin = candidates[index].gpio
         assert(type(pins.setup(pin, 0)) == "function", "GPIO setup failed")
     end
@@ -102,10 +123,9 @@ local function command(cmd)
     if cmd == "STATUS" then return report("OK STATUS " .. status()) end
     if cmd == "STOP" then return report(stop() and "OK STOP stopped" or "ERROR STOP cleanup_failed") end
     if state ~= "RUNNING" then return report("ERROR restart_required") end
-    local selected = tonumber(cmd:match("^PIN ([1-9]%d?)$") or "")
     local target
     for i, item in ipairs(candidates) do
-        if selected == item.gpio then target = i end
+        if cmd == "PIN " .. item.gpio then target = i end
     end
     if not target and cmd ~= "SCAN" then return report("ERROR use STATUS, STOP, SCAN or PIN <candidate>") end
     assert(stop(), "mode change cleanup failed")
@@ -133,6 +153,10 @@ local function receive()
 end
 
 guarded(function()
+    assert(pmd and type(pmd.ldoset) == "function", "LDO control unavailable")
+    lcd.id = assert(pmd.LDO_VLCD, "VLCD unavailable")
+    mmc.id = assert(pmd.LDO_VMMC, "VMMC unavailable")
+    assert(lcd.id ~= mmc.id, "invalid LDO ids")
     assert(uart.USB == 0x81, "USB unavailable")
     assert(uart.setup(uart.USB, 0, 0, uart.PAR_NONE, uart.STOP_1) ~= false, "USB setup failed")
     assert(uart.on(uart.USB, "receive", function() guarded(receive) end) ~= false, "USB receive failed")

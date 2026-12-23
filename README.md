@@ -77,6 +77,14 @@ build/firmware/water-ca.crt
 
 历史诊断源码与测试保留，不在新版启动路径中。快速接续见 [项目记忆](MEMORY.md)，完整记录见 [AGENTS.md](AGENTS.md)、[连接与诊断历史](docs/diagnostic-history.md)、[板级控制分析](docs/board-control-analysis.md)。
 
+## LED 供电联动测试
+
+[独立测试脚本](diagnostics/led/main.lua) 用于检查外接 LED 插座是否跟随板载灯的 GPIO12（模组物理 53 脚）。上电即输出高电平 3 秒、低电平 3 秒，持续循环。测试程序独占 GPIO12，不加载网络灯效或换水控制，不操作补排水脚 GPIO23、GPIO5。
+
+- 在 LuaTools 独立项目中匹配实板 CORE，勾选默认扩展库，脚本列表仅添加上面的 `main.lua`。选择“下载脚本”会替换当前应用。测试板使用 `Luat_V3037_RDA8910_TTS_NOVOLTE_FLOAT` 和 LuaTask V2.4.4，生产项目仍用原来的 V4035 和换水固件 0.8.2。
+- 看到 `project=gk21_led_test version=1.0.0 state=RUNNING` 后，用直流电压档测 LED 插座两端，对照 `phase=HIGH` 和 `phase=LOW` 分别记录至少两轮稳定读数。日志只表示程序写入的电平。电压无变化只能说明本次未观察到与 GPIO12 联动。
+- USB 用户口支持以换行结尾的 `STATUS` 和 `STOP`。停止时拉低并释放 GPIO12，重启后重新开始测试。
+
 ## 网站入口
 
 项目入口：https://bytegallop.com/water/ 。现已实现带鉴权的控制台、状态/故障展示、命令与回执记录，以及 Air724UG 4G 独立接入。生产保持0.8.2，后续优先通过网页和服务端演进。部署脚本、Nginx 片段及操作说明见 [网站部署](docs/deployment.md)。本地仓库位于 `E:\water-auto-exchange`。

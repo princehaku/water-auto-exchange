@@ -65,6 +65,8 @@ build/firmware/water-ca.crt
 
 ## 硬件依据与记录
 
+[GK21 六处实测电压与接口定位图](docs/gk21-voltage-map.md) 记录了 2026-12-23 实板照片的读数。右上两个电源座的方向待核，出纸电机口的 6 V 与 DRAIN 泵的 12 V 分开记录。
+
 板卡为工科物联 `GK21-SPTM_rev0.3`，模组 `Air724UG-NFM`，使用旧版 LuatOS-Air / Lua 5.1 FLOAT API。运行态曾枚举 COM3/4/5/6，其中 COM4 为应用 USB 端口；端口可能随连接变化。
 
 | GPIO / 模块物理脚 | 用户已报告的观察 | 仍需确认 |

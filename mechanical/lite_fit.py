@@ -14,7 +14,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "build/water-case-v3.6-lite"
+OUT = ROOT / "build/water-case-v3.7-lite"
 FONT = Path(os.environ.get("FIT_FONT_DIR", ROOT / "build/font"))
 NAVY, TEAL, ORANGE = "#193443", "#007661", "#A04519"
 
@@ -22,13 +22,15 @@ NAVY, TEAL, ORANGE = "#193443", "#007661", "#A04519"
 def make():
     data = json.loads((OUT / "checks.json").read_text())
     mesh = trimesh.load_mesh(OUT / "print/01_base.stl")
+    # First draw the continuous back, then the reinforcement above it.
+    back = mesh.section([0, 0, 1], [0, 0, data["rear_skin_mm"] / 2])
     section = mesh.section([0, 0, 1], [0, 0, 1.0])
     assert abs(mesh.extents[0] - 200) < 0.01 and abs(mesh.extents[1] - 162) < 0.01
     for key, font in [("book", "msyh.ttc"), ("bold", "msyhbd.ttc")]:
         pdfmetrics.registerFont(TTFont(key, str(FONT / font), subfontIndex=0))
     dest = OUT / "fit-lite.pdf"
     c = Canvas(str(dest), pagesize=landscape(A4), invariant=1)
-    c.setTitle("WaterAE V3.6 Lite | 1:1 安装带试装纸样")
+    c.setTitle("WaterAE V3.7 Lite | 1:1 安装带试装纸样")
     c.scale(mm, mm)
 
     def text(x, y, s, pt=9, col=NAVY, bold=False, center=False):
@@ -36,7 +38,7 @@ def make():
         c.setFont("bold" if bold else "book", pt / mm)
         (c.drawCentredString if center else c.drawString)(x, y, s)
 
-    text(12, 196, "WaterAE V3.6 Lite    /    实板对孔", 16, bold=True)
+    text(12, 196, "WaterAE V3.7 Lite    /    实板对孔", 16, bold=True)
     text(12, 189, "开盖正视图    ·    A4 横向    ·    实际大小 100%    ·    单位 mm", 9)
     c.setStrokeColor(HexColor(NAVY))
     c.setLineWidth(0.3)
@@ -46,16 +48,17 @@ def make():
     text(232, 189, "校验线 100 mm", 9, center=True)
     c.saveState()
     c.translate(12, 16)
-    outline = c.beginPath()
-    for curve in section.discrete:
-        outline.moveTo(*curve[0, :2])
-        for point in curve[1:]:
-            outline.lineTo(*point[:2])
-        outline.close()
-    c.setLineWidth(0.22)
-    c.setStrokeColor(HexColor("#587181"))
-    c.setFillColor(HexColor("#e2e9ea"))
-    c.drawPath(outline, stroke=1, fill=1, fillMode=0)
+    for layer, fill in ((back, "#F1F6F6"), (section, "#DBE6E7")):
+        outline = c.beginPath()
+        for curve in layer.discrete:
+            outline.moveTo(*curve[0, :2])
+            for point in curve[1:]:
+                outline.lineTo(*point[:2])
+            outline.close()
+        c.setLineWidth(0.22)
+        c.setStrokeColor(HexColor("#587181"))
+        c.setFillColor(HexColor(fill))
+        c.drawPath(outline, stroke=1, fill=1, fillMode=0)
     c.translate(0, data["view"]["ear"])
     for name, board in data["boards"].items():
         x, y = board["centre_xy_mm"]
@@ -91,7 +94,7 @@ def make():
         ),
         (
             "04    安装前",
-            ["孔落空时先调整安装带。", "下板背面开放，须靠干燥的", "绝缘背板安装，避开水汽。"],
+            ["浅色区域为连续背板。", "孔位偏出时先调整安装带。", "扎带从盒内侧穿过理线座。"],
         ),
     ]
     v = 168

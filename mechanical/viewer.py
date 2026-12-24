@@ -206,6 +206,7 @@ input{accent-color:var(--sea);width:17px;height:17px;margin:0}
       <button value="closed" aria-pressed="true">合盖</button>
       <button value="service" aria-pressed="false">线板</button>
       <button value="split" aria-pressed="false">分解</button>
+      <button value="back" aria-pressed="false" hidden>背板</button>
     </nav>
   </div>
   <div>
@@ -336,7 +337,9 @@ function start(){
   for(const p of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,p,gl.CLAMP_TO_EDGE);
   gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
   gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
-  let mode="closed",equipment="wired",focus=-1,yaw,tilt,zoom,frame;
+  const rearSkin=info.rear_skin_mm;
+  $('#mode button[value="back"]').hidden=!rearSkin;
+  let mode=rearSkin?"open":"closed",equipment="wired",focus=-1,yaw,tilt,zoom,frame;
   const valveFocus=()=>focus===3||focus===4;
   const extra=Object.entries(accessories).map(([name,color])=>({name,color,group:name.split("_")[0]}));
   const detached=()=>mode==="service";
@@ -350,7 +353,7 @@ function start(){
     // The XH keeper is integral to the cover. The panel retains the five
     // DC/XH sockets, while the magnetic connector stays with the base.
     if(!service)add("01_base",shell,0,0,0,focus===5&&equipment==="bare"?5:0);
-    if(mode==="closed"||split)add("02_cover",lid,0,0,split?195:0,1);
+    if(mode==="closed"||mode==="back"||split)add("02_cover",lid,0,0,split?195:0,1);
     const shiftY=split?-83:0;
     add("03_panel",plate,0,shiftY,0,4);
     if(equipment!=="bare")for(const item of extra){
@@ -443,7 +446,7 @@ function start(){
     const b=document.createElement("button");
     b.title="查看"+names[i]+"细节";
     b.onclick=()=>{
-      if((detached()&&i===5)||mode==="split")setMode("open");
+      if((detached()&&i===5)||mode==="split"||mode==="back")setMode("open");
       if(focus===i){reset();return}
       inspect(i,detached()&&tilt>0);
     };
@@ -457,7 +460,7 @@ function start(){
   function sync(){
     const view=equipment;
     press($("#mode"),mode);press($("#equipment"),view);
-    $("#envelopes").parentElement.parentElement.hidden=detached();
+    $("#envelopes").parentElement.parentElement.hidden=detached()||mode==="back";
     syncAngle();
     $("#focus").hidden=focus<0;
     if(focus>=0)$("#focus").textContent=ids[focus]+" · "+names[focus]+"　×";
@@ -478,6 +481,8 @@ function start(){
       "厚度暂按背部高 "+mag.trial_back[1]+" mm 预览，外形和螺丝为示意。":
       valveFocus()?"XH 卡槽宽 × 深 "+info.xh.wing_slot_width_depth_mm.join(" × ")+" mm。母头侧翼落在线板槽内，由上板一体压条限位。线色仅示意。":
       focus>=0?"DC 母座从线板正面装入，螺母在背面。安装孔暂按 Ø"+info.bores[focus]+" mm，请核对实物螺纹和法兰。":
+      mode==="back"?"背板与下壳一体打印，连续厚度 "+rearSkin+" mm。四个长孔都在外侧挂耳上。":
+      mode==="open"&&rearSkin?"一体背板厚 "+rearSkin+" mm。四条安装带支撑两块电路板，接口后方的五个扎带座从侧面穿带。":
       mode==="split"?"深绿色为下板，白色为上板，橙色为线板。压条与上板一体成形。":
       detached()?"线板上有三个 DC 孔和两个 XH 卡位。点「线板背面」看过线位置。ABC 磁吸座固定在下板。":
       view==="paired"?"仅演示 DC 和磁吸配对。两只 XH 母头配套的阀侧公头需按实物核对。":
@@ -499,11 +504,12 @@ function start(){
     focus=-1;
     yaw=mode==="service"?0:mode==="split"?.82:equipment==="paired"?.1:.17;
     tilt=mode==="split"?-.56:equipment==="paired"?-.48:mode==="service"?-Math.PI/2:mode==="open"?-.68:-.94;
+    if(mode==="back"){yaw=Math.PI-.16;tilt=-.43}
     zoom=1;sync();repaint();
   }
   function setMode(value){
     mode=value;
-    if(mode==="closed"||mode==="service")$("#envelopes").checked=false;
+    if(mode==="closed"||mode==="service"||mode==="back")$("#envelopes").checked=false;
     reset();
   }
   for(const b of $("#mode").children)b.onclick=()=>setMode(b.value);
@@ -519,7 +525,7 @@ function start(){
   $("#reset").onclick=$("#focus").onclick=reset;
   $("#bottom").onclick=()=>{
     if(equipment==="paired")equipment="wired";
-    if(mode==="split"){$("#envelopes").checked=false;mode="closed"}
+    if(mode==="split"||mode==="back"){$("#envelopes").checked=false;mode="closed"}
     focus=-1;yaw=0;tilt=-Math.PI/2;zoom=1;sync();repaint();
   };
   $("#rear").onclick=()=>{
@@ -585,6 +591,7 @@ def render(directory=OUT):
             "xh",
         )
     }
+    info["rear_skin_mm"] = checks.get("rear_skin_mm")
     view = checks.get("view", V35)
     size = checks.get("size_mm", (204.8, 200, 55.2))
     geometry, accessories = assemble(info, directory, view)

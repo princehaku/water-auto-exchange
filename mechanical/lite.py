@@ -1,7 +1,8 @@
-"""WaterAE V3.6 Lite. Keep the V3.5 jack panel and PCB centres.
+"""WaterAE V3.7 Lite. Keep the V3.5 jack panel and PCB centres.
 
 Dimensions are millimetres in the same assembly frame as enclosure.py.
-The frame needs a flat, dry, insulating backboard behind the openings.
+A continuous rear skin closes the housing. Cable ties pass through raised
+bridges on the inside, without slots in the back.
 """
 
 import json
@@ -11,12 +12,17 @@ from pathlib import Path
 import enclosure as e
 from enclosure import block, cut, union, cyl, slot, check, shifted
 
-OUT = Path(__file__).resolve().parents[1] / "build/water-case-v3.6-lite"
+OUT = Path(__file__).resolve().parents[1] / "build/water-case-v3.7-lite"
 WIDTH, DEPTH, HEIGHT = 200.0, 136.0, 46.0
 WALL = 0.86
 R = 4.0
 FLANGE = 1.3
 SKIN = 0.76
+# 0.20 mm first layer and two 0.28 mm layers, included in the seat heights.
+REAR_SKIN = 0.76
+TIE_X = (*e.ANCHORS, e.MAG["x"])
+TIE_Y = 18.0
+TIE_GAP = 2.8
 PAD_DEPTH = 0.84
 ENGRAVE = 0.26
 OUTER_Z = HEIGHT + SKIN
@@ -33,13 +39,14 @@ BAND_WIDTH = 12.0
 def frame():
     shell = cut(
         block(0, 0, 0, WIDTH, DEPTH, HEIGHT, R),
-        block(WALL, WALL, -1, WIDTH - 2 * WALL, DEPTH - 2 * WALL, HEIGHT + 2, R - WALL),
+        block(WALL, WALL, REAR_SKIN, WIDTH - 2 * WALL, DEPTH - 2 * WALL, HEIGHT, R - WALL),
     )
-    # Rails go all the way to the build plate. The open back is supported
-    # by its perimeter, by a spine and by four PCB mounting strips.
+    # The seat height is measured from the outside, just as on V3.6.
+    # Reinforcement overlaps the skin without lifting either PCB.
     ribs = [
         cut(block(0, 0, 0, WIDTH, DEPTH, 1.6, R), block(3, 3, -1, WIDTH - 6, DEPTH - 6, 4, 3)),
-        block(114, 0, 0, 4, DEPTH, RAIL),
+        # End the spine behind the V2 tie tunnel.
+        block(114, 24, 0, 4, DEPTH - 24, RAIL),
     ]
     holes = []
     for x0, x1, lo, hi in BANDS:
@@ -49,7 +56,7 @@ def frame():
         # Tangential overlap into both return walls.
         ribs.append(cyl(x, y, 0, 6.85, HEIGHT))
         holes += [
-            cyl(x, y, -1, e.PILOT, HEIGHT + 2),
+            cyl(x, y, REAR_SKIN, e.PILOT, HEIGHT),
             cyl(x, y, HEIGHT - PAD_DEPTH, 8.6, PAD_DEPTH + 1),
         ]
     for x, y in LUGS:
@@ -61,11 +68,13 @@ def frame():
         block(121, 0, 0, 7, 8.4, HEIGHT),
         block(16, 0, 0, 112, 7, e.BACK),
         block(136, 0, 0, 28, e.ABC_WALL, HEIGHT),
-        block(18, 16, 0, 146, 4, 2.2),
     ]
-    # Tie rail. Short links run back to the front wall, never under plugs.
-    for x in (18, 45, 70, 95, 126, 161):
-        ribs.append(block(x, 0, 0, 3, 18, 2.2))
+    # Side-entry cable ties fit through a 3.6 x 2.8 mm tunnel. Cut
+    # each bridge separately so its tunnel cannot cut the rear skin.
+    for x in TIE_X:
+        bridge = block(x - 4.5, TIE_Y - 4.8, 0, 9, 9.6, REAR_SKIN + TIE_GAP + 1.68, 1)
+        channel = block(x - 6, TIE_Y - 1.8, -1, 12, 3.6, 1 + REAR_SKIN + TIE_GAP)
+        ribs.append(cut(bridge, channel))
     holes += [block(23, -1, e.BACK, 98, 11, HEIGHT), block(17.7, 2.3, e.BACK, 108.6, 4.6, HEIGHT)]
     solid = cut(union(shell, *ribs), *holes)
     return e.magnetic_window(e.keyed_guide(solid, HEIGHT))
@@ -122,7 +131,7 @@ def export():
             shape,
             OUT / "print" / (name + ".stl"),
             angle,
-            min_contact=0.22 if name == "01_base" else 0.6,
+            min_contact=0.82 if name == "01_base" else 0.6,
         )
         print(name, meshes[name], flush=True)
     return parts, meshes
@@ -158,7 +167,17 @@ def verify(parts):
     e.ensure_clear(clearance)
     for x, y in PADS:
         e.ensure_clear({"cover": parts["02_cover"], "screw": cyl(x, y, HEIGHT - 1, 3, 5)})
-        e.ensure_clear({"frame": parts["01_base"], "pilot": cyl(x, y, 0, e.PILOT - 0.02, HEIGHT)})
+        e.ensure_clear(
+            {"frame": parts["01_base"], "pilot": cyl(x, y, REAR_SKIN, e.PILOT - 0.02, HEIGHT)}
+        )
+    # Verify the complete rounded rectangle in CAD, including the four
+    # blind pilot floors. Only the mounting ears extend beyond it.
+    back = block(0, 0, 0, WIDTH, DEPTH, REAR_SKIN, R)
+    missing = e.volume(cut(back, parts["01_base"]))
+    check(abs(missing) < 1e-5, f"Interrupted rear skin: {missing} mm3")
+    for x in TIE_X:
+        tie = block(x - 9, TIE_Y - 1.25, REAR_SKIN + 0.2, 18, 2.5, 1.2)
+        e.ensure_clear({"base": parts["01_base"], "tie": tie})
     e.panel_checks(parts)
     return boards
 
@@ -169,9 +188,9 @@ def build():
 
     parts, meshes = export()
     boards = verify(parts)
-    e.step(parts, OUT / "WaterAE_V3.6-Lite.step")
+    e.step(parts, OUT / "WaterAE_V3.7-Lite.step")
     report = dict(
-        version="WaterAE V3.6 Lite",
+        version="WaterAE V3.7 Lite",
         units="mm",
         meshes=meshes,
         boards=boards,
@@ -197,9 +216,13 @@ def build():
         wall_mm=WALL,
         face_mm=SKIN,
         keeper_gap_mm=e.KEEPER_GAP,
-        open_back=True,
+        open_back=False,
+        rear_skin_mm=REAR_SKIN,
+        tie_centres_x_mm=TIE_X,
         physical_fit="unverified",
         checked=[
+            "continuous rear skin",
+            "five internal tie tunnels",
             "STL",
             "STEP",
             "fastener clearance",
@@ -215,7 +238,7 @@ def build():
             y_max=DEPTH + FLANGE,
             z_max=OUTER_Z,
             engraving_z=OUTER_Z - ENGRAVE,
-            title="快打版 · 开背结构",
+            title="快打版 · 一体背板",
         ),
     )
     (OUT / "checks.json").write_text(

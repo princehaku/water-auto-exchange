@@ -1,6 +1,6 @@
 # Air724UG 自动换水
 
-[WaterAE V3.6 Lite 快打版](mechanical/LITE.md) 在 X2D 上用普通 PETG 切片预计两盘共 2 小时 49 分。轻量版背面开窗，适合靠干燥绝缘背板安装，线板可沿用 V3.5。
+[WaterAE V3.7 Lite 一体背板版](mechanical/LITE.md) 在 X2D 上使用普通 PETG，切片预计两盘共 3 小时 14 分。下板自带 0.76 mm 连续背板，V3.6 的上盖与线板可直接沿用。
 
 [WaterAE V3.5 外壳与试装说明](mechanical/README.md) 对应下板、上板、线板三件。V1 排水阀为 6 V，V2 补水阀为 3 V，均用 XH2.54 2P。下板的 ABC 带耳磁吸座按约 19 mm 孔距设计，提供独立试片。
 

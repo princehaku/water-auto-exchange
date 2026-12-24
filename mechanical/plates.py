@@ -21,7 +21,19 @@ RELS = """<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/r
 CORE = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
 
 
-def plate(name, positions, *, directory=OUT):
+def placed_mesh(directory, part, x, y, rotate_z):
+    mesh = trimesh.load_mesh(directory / (part + ".stl"))
+    if part in rotate_z:
+        # Exact quarter-turn about the bed normal. Keep the print face down.
+        mesh.vertices = np.column_stack(
+            (-mesh.vertices[:, 1], mesh.vertices[:, 0], mesh.vertices[:, 2])
+        )
+        mesh.apply_translation(-mesh.bounds[0])
+    mesh.apply_translation((x, y, 0))
+    return mesh
+
+
+def plate(name, positions, *, directory=OUT, bed=220, margin=6, rotate_z=()):
     # All transforms are baked into coordinates, including both distinct inserts.
     root = ET.Element("model", unit="millimeter", xmlns=CORE)
     ET.SubElement(root, "metadata", name="Title").text = "WaterAE " + name
@@ -29,8 +41,7 @@ def plate(name, positions, *, directory=OUT):
     build = ET.SubElement(root, "build")
     meshes = []
     for i, (part, x, y) in enumerate(positions, 1):
-        mesh = trimesh.load_mesh(directory / (part + ".stl"))
-        mesh.apply_translation((x, y, 0))
+        mesh = placed_mesh(directory, part, x, y, rotate_z)
         meshes.append(mesh)
         obj = ET.SubElement(
             resources, "object", id=str(i), type="model", name=Path(part).stem + "_" + str(i)
@@ -69,7 +80,7 @@ def plate(name, positions, *, directory=OUT):
         )
         assert np.array_equal([f.Indices[:] for f in obj.GetTriangleIndices()], mesh.faces)
         assert mesh.bounds[0, 2] == 0
-        assert np.all(mesh.bounds[0, :2] > 6) and np.all(mesh.bounds[1, :2] < 214)
+        assert np.all(mesh.bounds[0, :2] > margin) and np.all(mesh.bounds[1, :2] < bed - margin)
     if items.MoveNext():
         raise ValueError(f"Extra build item in {name}")
     for a, b in combinations(meshes, 2):

@@ -33,7 +33,7 @@ def assemble(info, directory=OUT, view=V35):
         mesh = trimesh.load_mesh(directory / "print" / (key + ".stl"))
         x, y, z = mesh.vertices.T.copy()
         if key == "01_base":
-            mesh.apply_translation([0, -view["ear"], 0])
+            mesh.apply_translation([-view.get("ear_x", 0), -view["ear"], 0])
         elif key == "02_cover":
             mesh.vertices = np.column_stack(
                 (x - view["flange"], view["y_max"] - y, view["z_max"] - z)
@@ -41,6 +41,17 @@ def assemble(info, directory=OUT, view=V35):
         elif key == "03_panel":
             mesh.vertices = np.column_stack((x + 18, 2.6 + z, 42 - y))
         data[key] = encoded(mesh)
+    if "plate" in info:
+        from plates import placed_mesh
+
+        plan = info["plate"]
+        bed = plan["bed_mm"]
+        data["bed"] = encoded(
+            trimesh.creation.box(extents=(bed, bed, 2)).apply_translation([bed/2, bed/2, -1.05])
+        )
+        for part, x, y in plan["positions"]:
+            mesh = placed_mesh(directory, part, x, y, plan["rotate_90"])
+            data["bed_" + Path(part).stem] = encoded(mesh)
     # Show board bodies without wiring. The larger clearance checks stay in CAD.
     for key, name in (("gk", "03_GK21"), ("lv", "04_level")):
         board = info["boards"][name]
@@ -202,12 +213,17 @@ input{accent-color:var(--sea);width:17px;height:17px;margin:0}
   <div>
     <h2>装配视图</h2>
     <nav id="mode" aria-label="装配视图">
+      <button value="plate" aria-pressed="false" hidden>排盘</button>
       <button value="open" aria-pressed="false">开盖</button>
       <button value="closed" aria-pressed="true">合盖</button>
       <button value="service" aria-pressed="false">线板</button>
       <button value="split" aria-pressed="false">分解</button>
       <button value="back" aria-pressed="false" hidden>背板</button>
     </nav>
+  </div>
+  <div id="printNote" hidden>
+    <h2>单盘排布 · 256 × 256 mm</h2>
+    <p>下方是底壳，左上是上盖，右上是线板。三件平放，按层打印。颜色用于区分零件，打印只需一种耗材。</p>
   </div>
   <div>
     <h2>外购件示意</h2>
@@ -266,6 +282,10 @@ void main(){
   float spec=pow(max(0.,dot(n,normalize(light+vec3(0,0,1)))),30.);
   vec3 base=color;
   // Shade the interior seen through the three openings in the ABC detail.
+  if(part==6 && local.z>-.1){
+    vec2 dist=abs(fract(local.xy/16.+.5)-.5)/max(fwidth(local.xy/16.),vec2(.0001));
+    base+=vec3(.15)*(1.-smoothstep(.1,.9,min(dist.x,dist.y)));
+  }
   if(part==5 && local.y>4.01)base*=.30;
   if(part==1 && abs(local.z-__MARK_Z__)<.015) base*=.36;
   if(part==4 && abs(local.y-3.20)<.01 && n.z>.06) {
@@ -339,7 +359,8 @@ function start(){
   gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
   const rearSkin=info.rear_skin_mm;
   $('#mode button[value="back"]').hidden=!rearSkin;
-  let mode=rearSkin?"open":"closed",equipment="wired",focus=-1,yaw,tilt,zoom,frame;
+  $('#mode button[value="plate"]').hidden=!info.plate;
+  let mode=info.plate?"plate":rearSkin?"open":"closed",equipment="wired",focus=-1,yaw,tilt,zoom,frame;
   const valveFocus=()=>focus===3||focus===4;
   const extra=Object.entries(accessories).map(([name,color])=>({name,color,group:name.split("_")[0]}));
   const detached=()=>mode==="service";
@@ -350,22 +371,29 @@ function start(){
     function add(name,color,x=0,y=0,z=0,material=0){
       parts.push({...meshes[name],name,color,shift:[x,y,z],material});
     }
-    // The XH keeper is integral to the cover. The panel retains the five
-    // DC/XH sockets, while the magnetic connector stays with the base.
-    if(!service)add("01_base",shell,0,0,0,focus===5&&equipment==="bare"?5:0);
-    if(mode==="closed"||mode==="back"||split)add("02_cover",lid,0,0,split?195:0,1);
-    const shiftY=split?-83:0;
-    add("03_panel",plate,0,shiftY,0,4);
-    if(equipment!=="bare")for(const item of extra){
-      const fixed=item.group==="abc"||item.group==="magmate";
-      if(service&&fixed)continue;
-      if(equipment!=="paired"&&mates.includes(item.group))continue;
-      const material=/_(nickel|chrome|silver|steel|gold)$/.test(item.name)?3:0;
-      add(item.name,item.color,0,fixed?0:shiftY,0,material);
-    }
-    if($("#envelopes").checked&&mode!=="closed"&&!service){
-      add("gk",[.01,.59,.50],0,0,0,2);
-      add("lv",[.04,.45,.59],0,0,0,2);
+    if(mode==="plate"){
+      add("bed",[.18,.23,.26],0,0,0,6);
+      add("bed_01_base",[.18,.54,.54]);
+      add("bed_02_cover",lid);
+      add("bed_03_panel",plate);
+    }else{
+      // The XH keeper is integral to the cover. The panel retains the five
+      // DC/XH sockets, while the magnetic connector stays with the base.
+      if(!service)add("01_base",shell,0,0,0,focus===5&&equipment==="bare"?5:0);
+      if(mode==="closed"||mode==="back"||split)add("02_cover",lid,0,0,split?195:0,1);
+      const shiftY=split?-83:0;
+      add("03_panel",plate,0,shiftY,0,4);
+      if(equipment!=="bare")for(const item of extra){
+        const fixed=item.group==="abc"||item.group==="magmate";
+        if(service&&fixed)continue;
+        if(equipment!=="paired"&&mates.includes(item.group))continue;
+        const material=/_(nickel|chrome|silver|steel|gold)$/.test(item.name)?3:0;
+        add(item.name,item.color,0,fixed?0:shiftY,0,material);
+      }
+      if($("#envelopes").checked&&mode!=="closed"&&!service){
+        add("gk",[.01,.59,.50],0,0,0,2);
+        add("lv",[.04,.45,.59],0,0,0,2);
+      }
     }
     const c=Math.cos(yaw),s=Math.sin(yaw),a=Math.cos(tilt),b=Math.sin(tilt);
     const rotation=[c,b*s,-a*s, 0,a,b, s,-b*c,a*c];
@@ -392,7 +420,7 @@ function start(){
           for(const y of [-5,7])project(x,y,h);
     }
     const dx=Math.max(...xs)-Math.min(...xs),dy=Math.max(...ys)-Math.min(...ys);
-    const endOn=focus<0&&yaw===0&&tilt===-Math.PI/2;
+    const endOn=mode!=="plate"&&focus<0&&yaw===0&&tilt===-Math.PI/2;
     const top=focus>=0?54:endOn?38:0;
     const unit=.89*Math.min(w/dx,(h-(59+top)*ratio)/dy)*zoom;
     const origin=[Math.min(...xs)+dx/2,Math.min(...ys)+dy/2+(top/2-24)*ratio/unit,0];
@@ -446,7 +474,7 @@ function start(){
     const b=document.createElement("button");
     b.title="查看"+names[i]+"细节";
     b.onclick=()=>{
-      if((detached()&&i===5)||mode==="split"||mode==="back")setMode("open");
+      if(mode==="plate"||(detached()&&i===5)||mode==="split"||mode==="back")setMode("open");
       if(focus===i){reset();return}
       inspect(i,detached()&&tilt>0);
     };
@@ -454,13 +482,18 @@ function start(){
     return b;
   });
   function syncAngle(){
-    $("#bottom").setAttribute("aria-pressed",focus<0&&yaw===0&&tilt===-Math.PI/2);
-    $("#rear").setAttribute("aria-pressed",detached()&&tilt>0&&yaw>=2.8&&yaw<=3.5);
+    $("#bottom").setAttribute("aria-pressed",focus<0&&yaw===0&&tilt===(mode==="plate"?0:-Math.PI/2));
+    $("#rear").setAttribute("aria-pressed",mode==="plate"?yaw===0&&tilt===-1.25:detached()&&tilt>0&&yaw>=2.8&&yaw<=3.5);
   }
   function sync(){
-    const view=equipment;
+    const printing=mode==="plate";
+    $("#printNote").hidden=!printing;
+    $("#equipment").parentElement.hidden=printing;
+    $("#bottom").textContent=printing?"俯视排盘":"看正面";
+    $("#rear").textContent=printing?"侧看排盘":"线板背面";
+    const view=printing?"bare":equipment;
     press($("#mode"),mode);press($("#equipment"),view);
-    $("#envelopes").parentElement.parentElement.hidden=detached()||mode==="back";
+    $("#envelopes").parentElement.parentElement.hidden=printing||detached()||mode==="back";
     syncAngle();
     $("#focus").hidden=focus<0;
     if(focus>=0)$("#focus").textContent=ids[focus]+" · "+names[focus]+"　×";
@@ -481,6 +514,7 @@ function start(){
       "厚度暂按背部高 "+mag.trial_back[1]+" mm 预览，外形和螺丝为示意。":
       valveFocus()?"XH 卡槽宽 × 深 "+info.xh.wing_slot_width_depth_mm.join(" × ")+" mm。母头侧翼落在线板槽内，由上板一体压条限位。线色仅示意。":
       focus>=0?"DC 母座从线板正面装入，螺母在背面。安装孔暂按 Ø"+info.bores[focus]+" mm，请核对实物螺纹和法兰。":
+      printing?"三件按原尺寸平放，线板转 90°。点击接口可看装配细节。":
       mode==="back"?"背板与下壳一体打印，连续厚度 "+rearSkin+" mm。四个长孔都在外侧挂耳上。":
       mode==="open"&&rearSkin?"一体背板厚 "+rearSkin+" mm。四条安装带支撑两块电路板，接口后方的五个扎带座从侧面穿带。":
       mode==="split"?"深绿色为下板，白色为上板，橙色为线板。压条与上板一体成形。":
@@ -504,12 +538,13 @@ function start(){
     focus=-1;
     yaw=mode==="service"?0:mode==="split"?.82:equipment==="paired"?.1:.17;
     tilt=mode==="split"?-.56:equipment==="paired"?-.48:mode==="service"?-Math.PI/2:mode==="open"?-.68:-.94;
+    if(mode==="plate"){yaw=.11;tilt=-.49}
     if(mode==="back"){yaw=Math.PI-.16;tilt=-.43}
     zoom=1;sync();repaint();
   }
   function setMode(value){
     mode=value;
-    if(mode==="closed"||mode==="service"||mode==="back")$("#envelopes").checked=false;
+    if(mode!=="open"&&mode!=="split")$("#envelopes").checked=false;
     reset();
   }
   for(const b of $("#mode").children)b.onclick=()=>setMode(b.value);
@@ -524,11 +559,13 @@ function start(){
   $("#envelopes").onchange=()=>mode==="closed"?setMode("open"):repaint();
   $("#reset").onclick=$("#focus").onclick=reset;
   $("#bottom").onclick=()=>{
+    if(mode==="plate"){yaw=0;tilt=0;zoom=1;sync();repaint();return}
     if(equipment==="paired")equipment="wired";
     if(mode==="split"||mode==="back"){$("#envelopes").checked=false;mode="closed"}
     focus=-1;yaw=0;tilt=-Math.PI/2;zoom=1;sync();repaint();
   };
   $("#rear").onclick=()=>{
+    if(mode==="plate"){yaw=0;tilt=-1.25;zoom=1;sync();repaint();return}
     if(equipment==="paired")equipment="wired";
     mode="service";
     $("#envelopes").checked=false;
@@ -592,6 +629,8 @@ def render(directory=OUT):
         )
     }
     info["rear_skin_mm"] = checks.get("rear_skin_mm")
+    if "plate" in checks:
+        info["plate"] = checks["plate"]
     view = checks.get("view", V35)
     size = checks.get("size_mm", (204.8, 200, 55.2))
     geometry, accessories = assemble(info, directory, view)

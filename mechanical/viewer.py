@@ -23,15 +23,21 @@ def encoded(mesh, *, printable=True):
     ]
 
 
-def assemble(info):
+V35 = dict(ear=16, flange=2.4, y_max=170.4, z_max=55.2, engraving_z=54.6,
+           title="三件式控制盒")
+
+
+def assemble(info, directory=OUT, view=V35):
     data = {}
     for key in ("01_base", "02_cover", "03_panel"):
-        mesh = trimesh.load_mesh(OUT / "print" / (key + ".stl"))
+        mesh = trimesh.load_mesh(directory / "print" / (key + ".stl"))
         x, y, z = mesh.vertices.T.copy()
         if key == "01_base":
-            mesh.apply_translation([0, -16, 0])
+            mesh.apply_translation([0, -view["ear"], 0])
         elif key == "02_cover":
-            mesh.vertices = np.column_stack((x - 2.4, 170.4 - y, 55.2 - z))
+            mesh.vertices = np.column_stack(
+                (x - view["flange"], view["y_max"] - y, view["z_max"] - z)
+            )
         elif key == "03_panel":
             mesh.vertices = np.column_stack((x + 18, 2.6 + z, 42 - y))
         data[key] = encoded(mesh)
@@ -60,7 +66,7 @@ PAGE = r"""<!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>WaterAE V3.5 · 三件式控制盒</title>
+<title>WaterAE __VERSION__ · __TITLE__</title>
 <style>
 *{box-sizing:border-box}
 :root{color:#16373b;font:15px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;
@@ -177,7 +183,7 @@ input{accent-color:var(--sea);width:17px;height:17px;margin:0}
     <rect width="40" height="40" rx="12" fill="#006a67"/>
     <path d="M12 13h16M8 20h24M12 27h16" stroke="#e7faf8" stroke-width="3.2" stroke-linecap="round"/>
   </svg>
-  <h1>WaterAE <em>V3.5</em><span class="long"> · 三件式控制盒</span></h1><span>204.8 × 200 × 55.2 mm</span>
+  <h1>WaterAE <em>__VERSION__</em><span class="long"> · __TITLE__</span></h1><span>__SIZE__ mm</span>
 </header>
 <main>
 <section>
@@ -260,7 +266,7 @@ void main(){
   vec3 base=color;
   // Shade the interior seen through the three openings in the ABC detail.
   if(part==5 && local.y>4.01)base*=.30;
-  if(part==1 && local.z>54.5 && local.z<54.61) base*=.36;
+  if(part==1 && abs(local.z-__MARK_Z__)<.015) base*=.36;
   if(part==4 && abs(local.y-3.20)<.01 && n.z>.06) {
     base=distance(local.xz,vec2(34.,31.))<10.?vec3(.70,.07,.04):vec3(.14,.16,.17);
   }
@@ -562,8 +568,8 @@ try{
 </body></html>"""
 
 
-if __name__ == "__main__":
-    checks = json.loads((OUT / "checks.json").read_text(encoding="utf-8"))
+def render(directory=OUT):
+    checks = json.loads((directory / "checks.json").read_text(encoding="utf-8"))
     info = {
         key: checks[key]
         for key in (
@@ -579,12 +585,22 @@ if __name__ == "__main__":
             "xh",
         )
     }
-    geometry, accessories = assemble(info)
+    view = checks.get("view", V35)
+    size = checks.get("size_mm", (204.8, 200, 55.2))
+    geometry, accessories = assemble(info, directory, view)
     page = (
         PAGE.replace("__MESHES__", json.dumps(geometry))
         .replace("__ACCESSORIES__", json.dumps(accessories))
         .replace("__GK_SIZE__", " × ".join(map(str, info["boards"]["03_GK21"]["size_mm"])))
         .replace("__LEVEL_SIZE__", " × ".join(map(str, info["boards"]["04_level"]["size_mm"])))
         .replace("__INFO__", json.dumps(info))
+        .replace("__VERSION__", checks["version"].removeprefix("WaterAE "))
+        .replace("__TITLE__", view["title"])
+        .replace("__MARK_Z__", f'{view["engraving_z"]:.3f}')
+        .replace("__SIZE__", " × ".join(f"{d:g}" for d in size))
     )
-    (OUT / "viewer.html").write_text(page, encoding="utf-8")
+    (directory / "viewer.html").write_text(page, encoding="utf-8")
+
+
+if __name__ == "__main__":
+    render()

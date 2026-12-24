@@ -556,7 +556,7 @@ def ensure_clear(parts):
         check(overlap < 1e-5, f"{a} intersects {b} by {overlap} mm3")
 
 
-def mesh_part(name, shape, path, angle=0):
+def mesh_part(name, shape, path, angle=0, *, min_contact=0.6):
     check(BRepCheck_Analyzer(shape).IsValid(), name + " invalid BRep")
     check(len(list(members(shape, TopAbs_SOLID))) == 1, name + " not one solid")
     if angle:
@@ -577,7 +577,7 @@ def mesh_part(name, shape, path, angle=0):
     check(np.allclose(mesh.bounds[0], 0, atol=0.001), name + " print origin")
     flat = np.all(mesh.triangles[:, :, 2] < 0.001, axis=1)
     check(
-        mesh.area_faces[flat].sum() > 0.6 * np.prod(mesh.extents[:2]),
+        mesh.area_faces[flat].sum() > min_contact * np.prod(mesh.extents[:2]),
         name + " build face too small",
     )
     return dict(

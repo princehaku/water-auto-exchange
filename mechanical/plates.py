@@ -21,7 +21,7 @@ RELS = """<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/r
 CORE = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
 
 
-def plate(name, positions):
+def plate(name, positions, *, directory=OUT):
     # All transforms are baked into coordinates, including both distinct inserts.
     root = ET.Element("model", unit="millimeter", xmlns=CORE)
     ET.SubElement(root, "metadata", name="Title").text = "WaterAE " + name
@@ -29,7 +29,7 @@ def plate(name, positions):
     build = ET.SubElement(root, "build")
     meshes = []
     for i, (part, x, y) in enumerate(positions, 1):
-        mesh = trimesh.load_mesh(OUT / (part + ".stl"))
+        mesh = trimesh.load_mesh(directory / (part + ".stl"))
         mesh.apply_translation((x, y, 0))
         meshes.append(mesh)
         obj = ET.SubElement(
@@ -43,7 +43,7 @@ def plate(name, positions):
         for a, b, c in mesh.faces:
             ET.SubElement(tris, "triangle", v1=str(a), v2=str(b), v3=str(c))
         ET.SubElement(build, "item", objectid=str(i))
-    path = OUT / "plates" / (name + ".3mf")
+    path = directory / "plates" / (name + ".3mf")
     path.parent.mkdir(exist_ok=True)
     with ZipFile(path, "w", ZIP_DEFLATED) as z:
         z.writestr("[Content_Types].xml", CONTENT)

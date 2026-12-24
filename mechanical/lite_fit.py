@@ -1,0 +1,113 @@
+"""Print a 1:1 overlay from the Lite frame mesh, without assuming PCB holes."""
+
+import json
+import os
+from pathlib import Path
+
+import trimesh
+from pypdf import PdfReader
+from reportlab.lib.colors import HexColor
+from reportlab.lib.pagesizes import A4, landscape
+from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.pdfgen.canvas import Canvas
+
+ROOT = Path(__file__).resolve().parents[1]
+OUT = ROOT / "build/water-case-v3.6-lite"
+FONT = Path(os.environ.get("FIT_FONT_DIR", ROOT / "build/font"))
+NAVY, TEAL, ORANGE = "#193443", "#007661", "#A04519"
+
+
+def make():
+    data = json.loads((OUT / "checks.json").read_text())
+    mesh = trimesh.load_mesh(OUT / "print/01_base.stl")
+    section = mesh.section([0, 0, 1], [0, 0, 1.0])
+    assert abs(mesh.extents[0] - 200) < 0.01 and abs(mesh.extents[1] - 162) < 0.01
+    for key, font in [("book", "msyh.ttc"), ("bold", "msyhbd.ttc")]:
+        pdfmetrics.registerFont(TTFont(key, str(FONT / font), subfontIndex=0))
+    dest = OUT / "fit-lite.pdf"
+    c = Canvas(str(dest), pagesize=landscape(A4), invariant=1)
+    c.setTitle("WaterAE V3.6 Lite | 1:1 安装带试装纸样")
+    c.scale(mm, mm)
+
+    def text(x, y, s, pt=9, col=NAVY, bold=False, center=False):
+        c.setFillColor(HexColor(col))
+        c.setFont("bold" if bold else "book", pt / mm)
+        (c.drawCentredString if center else c.drawString)(x, y, s)
+
+    text(12, 196, "WaterAE V3.6 Lite    /    实板对孔", 16, bold=True)
+    text(12, 189, "开盖正视图    ·    A4 横向    ·    实际大小 100%    ·    单位 mm", 9)
+    c.setStrokeColor(HexColor(NAVY))
+    c.setLineWidth(0.3)
+    c.line(182, 194, 282, 194)
+    for x in range(182, 283, 10):
+        c.line(x, 194, x, 194 + (3 if x in (182, 282) else 1.5))
+    text(232, 189, "校验线 100 mm", 9, center=True)
+    c.saveState()
+    c.translate(12, 16)
+    outline = c.beginPath()
+    for curve in section.discrete:
+        outline.moveTo(*curve[0, :2])
+        for point in curve[1:]:
+            outline.lineTo(*point[:2])
+        outline.close()
+    c.setLineWidth(0.22)
+    c.setStrokeColor(HexColor("#587181"))
+    c.setFillColor(HexColor("#e2e9ea"))
+    c.drawPath(outline, stroke=1, fill=1, fillMode=0)
+    c.translate(0, data["view"]["ear"])
+    for name, board in data["boards"].items():
+        x, y = board["centre_xy_mm"]
+        w, d, _ = board["size_mm"]
+        for start in board["rail_start_y_mm"]:
+            c.setFillColor(HexColor("#ACE4D2"))
+            c.rect(x - w / 2 - 2, start, w + 4, board["rail_width_mm"], fill=1, stroke=0)
+        c.setStrokeColor(HexColor(ORANGE))
+        c.setDash(2, 1)
+        c.setLineWidth(0.32)
+        c.rect(x - w / 2, y - d / 2, w, d, stroke=1, fill=0)
+        c.setDash()
+        text(x, y + 1, "GK21" if name == "03_GK21" else "水位板", 12, bold=True, center=True)
+        text(x, y - 5, f"{w} × {d} mm", 9, center=True)
+    for x, label in zip([*data["wire_centres_x"], data["magnetic"]["x"]], data["ports"]):
+        text(x, 27, label, 9, bold=True, center=True)
+    c.restoreState()
+    text(112, 9, "接口朝下", 10, TEAL, True, True)
+    sections = [
+        ("01    量线长", ["打印时关闭“适合页面”。", "确认校验线实长 100 mm。"]),
+        (
+            "02    放上两块实板",
+            ["先断电，长边水平摆放。", "沿橙色虚线对齐板边。", "检查插头与弯线余量。"],
+        ),
+        (
+            "03    核对固定孔",
+            [
+                "绿色为板下的安装带，宽 12。",
+                "检查每个孔及隔柱接触面",
+                "都落在带内，并留够边距。",
+                "孔位以实物转印为准。",
+            ],
+        ),
+        (
+            "04    安装前",
+            ["孔落空时先调整安装带。", "下板背面开放，须靠干燥的", "绝缘背板安装，避开水汽。"],
+        ),
+    ]
+    v = 168
+    for title, lines in sections:
+        text(222, v, title, 11, TEAL, True)
+        v -= 8
+        for line in lines:
+            text(222, v, line, 9.5)
+            v -= 6
+        v -= 12
+    c.showPage()
+    c.save()
+    pdf = PdfReader(dest)
+    assert len(pdf.pages) == 1 and abs(float(pdf.pages[0].mediabox.width) / mm - 297) < 0.01
+    assert "安装带" in pdf.pages[0].extract_text()
+
+
+if __name__ == "__main__":
+    make()

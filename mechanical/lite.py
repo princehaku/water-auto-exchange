@@ -1,4 +1,4 @@
-"""WaterAE Lite. V3.7 is the default, --one-plate selects V3.8 for 256 mm beds.
+"""WaterAE Lite. V3.7 by default, --one-plate for V3.8 or --reinforced for V3.9.
 
 Dimensions are millimetres in the same assembly frame as enclosure.py.
 A continuous rear skin closes the housing. Cable ties pass through raised
@@ -16,18 +16,12 @@ from enclosure import block, cut, union, cyl, slot, check, shifted
 
 BUILD = Path(__file__).resolve().parents[1] / "build"
 WIDTH, HEIGHT = 200.0, 46.0
-WALL = 0.86
 R = 4.0
-FLANGE = 1.3
-SKIN = 0.76
-# 0.20 mm first layer and two 0.28 mm layers, included in the seat heights.
-REAR_SKIN = 0.76
 TIE_X = (*e.ANCHORS, e.MAG["x"])
 TIE_Y = 18.0
 TIE_GAP = 2.8
 PAD_DEPTH = 0.84
 ENGRAVE = 0.26
-OUTER_Z = HEIGHT + SKIN
 RAIL = 1.88
 BAND_WIDTH = 12.0
 
@@ -38,6 +32,25 @@ class Layout:
     depth: float
     ear_x: float
     ear_y: float
+    wall: float = 0.86
+    # Both faces print against the bed. At 0.20 + N × 0.28 mm choose N=2 or 4.
+    skin: float = 0.76
+    flange: float = 1.3
+    rim: float = 1.60
+
+    @property
+    def lid_z(self):
+        return HEIGHT + self.skin
+
+    @property
+    def positions(self):
+        # Split the extra width of the cover between the gaps on the bed.
+        delta = self.flange - 1.3
+        return [
+            ("print/01_base", 14.0, 5.5),
+            ("print/02_cover", round(4.7 - 1.5 * delta, 2), round(129.9 - delta, 2)),
+            ("print/03_panel", round(212.5 + delta / 2, 2), 136.7),
+        ]
 
     @property
     def out(self):
@@ -66,24 +79,28 @@ class Layout:
 
 STANDARD = Layout("3.7", 136.0, 0.0, 13.0)
 SINGLE = Layout("3.8", 119.0, 14.0, 0.0)
-# Locations are the bottom-left corners after rotation, in mm on a 256 mm bed.
-POSITIONS = [
-    ("print/01_base", 14.0, 5.5),
-    ("print/02_cover", 4.7, 129.9),
-    ("print/03_panel", 212.5, 136.7),
-]
+REINFORCED = Layout("3.9", 119.0, 14.0, 0.0, wall=1.32, skin=1.32, flange=1.60, rim=1.88)
 
 
 def frame(layout=STANDARD):
     shell = cut(
         block(0, 0, 0, WIDTH, layout.depth, HEIGHT, R),
-        block(WALL, WALL, REAR_SKIN, WIDTH - 2 * WALL, layout.depth - 2 * WALL, HEIGHT, R - WALL),
+        block(
+            layout.wall,
+            layout.wall,
+            layout.skin,
+            WIDTH - 2 * layout.wall,
+            layout.depth - 2 * layout.wall,
+            HEIGHT,
+            R - layout.wall,
+        ),
     )
+    # Keep the bottom of the panel slot and all external mating datums.
     # The seat height is measured from the outside, just as on V3.6.
     # Reinforcement overlaps the skin without lifting either PCB.
     ribs = [
         cut(
-            block(0, 0, 0, WIDTH, layout.depth, 1.6, R),
+            block(0, 0, 0, WIDTH, layout.depth, layout.rim, R),
             block(3, 3, -1, WIDTH - 6, layout.depth - 6, 4, 3),
         ),
         # End the spine behind the V2 tie tunnel.
@@ -97,7 +114,7 @@ def frame(layout=STANDARD):
         # Tangential overlap into both return walls.
         ribs.append(cyl(x, y, 0, 6.85, HEIGHT))
         holes += [
-            cyl(x, y, REAR_SKIN, e.PILOT, HEIGHT),
+            cyl(x, y, layout.skin, e.PILOT, HEIGHT),
             cyl(x, y, HEIGHT - PAD_DEPTH, 8.6, PAD_DEPTH + 1),
         ]
     for x, y in layout.lugs:
@@ -119,8 +136,8 @@ def frame(layout=STANDARD):
     # Side-entry cable ties fit through a 3.6 x 2.8 mm tunnel. Cut
     # each bridge separately so its tunnel cannot cut the rear skin.
     for x in TIE_X:
-        bridge = block(x - 4.5, TIE_Y - 4.8, 0, 9, 9.6, REAR_SKIN + TIE_GAP + 1.68, 1)
-        channel = block(x - 6, TIE_Y - 1.8, -1, 12, 3.6, 1 + REAR_SKIN + TIE_GAP)
+        bridge = block(x - 4.5, TIE_Y - 4.8, 0, 9, 9.6, layout.skin + TIE_GAP + 1.68, 1)
+        channel = block(x - 6, TIE_Y - 1.8, -1, 12, 3.6, 1 + layout.skin + TIE_GAP)
         ribs.append(cut(bridge, channel))
     holes += [block(23, -1, e.BACK, 98, 11, HEIGHT), block(17.7, 2.3, e.BACK, 108.6, 4.6, HEIGHT)]
     solid = cut(union(shell, *ribs), *holes)
@@ -132,13 +149,13 @@ def lid(layout=STANDARD):
     edge = HEIGHT - 2.5
     sheet = cut(
         block(
-            -FLANGE,
-            -FLANGE,
+            -layout.flange,
+            -layout.flange,
             edge,
-            WIDTH + 2 * FLANGE,
-            layout.depth + 2 * FLANGE,
-            OUTER_Z - edge,
-            R + FLANGE,
+            WIDTH + 2 * layout.flange,
+            layout.depth + 2 * layout.flange,
+            layout.lid_z - edge,
+            R + layout.flange,
         ),
         block(-0.4, -0.4, edge - 1, WIDTH + 0.8, layout.depth + 0.8, HEIGHT - edge + 1, R + 0.4),
     )
@@ -149,20 +166,20 @@ def lid(layout=STANDARD):
     for x, y in layout.pads:
         braces.append(cyl(x, y, HEIGHT - PAD_DEPTH, 7.4, PAD_DEPTH + 0.2))
     for x in (52, 116, 165):
-        braces.append(block(x, 12, HEIGHT - 1.96, WALL, layout.depth - 19, 2.16))
+        braces.append(block(x, 12, HEIGHT - 1.96, layout.wall, layout.depth - 19, 2.16))
     for y in (37, layout.depth / 2, layout.depth - 37):
-        braces.append(block(4, y, HEIGHT - 1.96, 192, WALL, 2.16))
+        braces.append(block(4, y, HEIGHT - 1.96, 192, layout.wall, 2.16))
     holes = [cyl(x, y, HEIGHT - 1, 3.6, 5) for x, y in layout.pads]
 
     def mark(text, x, y, sz):
-        return shifted(e.engraving(text, x, y, sz), z=OUTER_Z - ENGRAVE - 54.6)
+        return shifted(e.engraving(text, x, y, sz), z=layout.lid_z - ENGRAVE - 54.6)
 
     for x, name, label in zip((*e.WIRE_XS, e.MAG["x"]), e.PORTS, e.LEGENDS, strict=True):
         holes.extend([mark(name, x, 15, 5.2), mark(label, x, 8.5, 4.5)])
     holes += [
         mark("WaterAE", 108, layout.depth / 2 + 7, 15),
         *[
-            slot(a, b, layout.depth / 2 + y, 1.7, OUTER_Z - ENGRAVE, 1)
+            slot(a, b, layout.depth / 2 + y, 1.7, layout.lid_z - ENGRAVE, 1)
             for a, b, y in ((55, 69, 12), (51, 73, 7), (55, 69, 2))
         ],
     ]
@@ -227,15 +244,26 @@ def verify(parts, layout=STANDARD):
     for x, y in layout.pads:
         e.ensure_clear({"cover": parts["02_cover"], "screw": cyl(x, y, HEIGHT - 1, 3, 5)})
         e.ensure_clear(
-            {"frame": parts["01_base"], "pilot": cyl(x, y, REAR_SKIN, e.PILOT - 0.02, HEIGHT)}
+            {"frame": parts["01_base"], "pilot": cyl(x, y, layout.skin, e.PILOT - 0.02, HEIGHT)}
         )
     # Verify the complete rounded rectangle in CAD, including the four
     # blind pilot floors. Only the mounting ears extend beyond it.
-    back = block(0, 0, 0, WIDTH, layout.depth, REAR_SKIN, R)
+    back = block(0, 0, 0, WIDTH, layout.depth, layout.skin, R)
     missing = e.volume(cut(back, parts["01_base"]))
     check(abs(missing) < 1e-5, f"Interrupted rear skin: {missing} mm3")
+    if layout == REINFORCED:
+        # Verify actual material up to the engraving floor. Preserve through
+        # holes for the four fasteners and the original 0.4 mm skirt gap.
+        skin = block(0, 0, HEIGHT, WIDTH, layout.depth, layout.skin - ENGRAVE, R)
+        bolts = [cyl(x, y, HEIGHT - 1, 3.6, 5) for x, y in layout.pads]
+        missing = e.volume(cut(skin, *bolts, parts["02_cover"]))
+        check(abs(missing) < 1e-5, f"Interrupted cover: {missing} mm3")
+        # Probe the uninterrupted sidewalls with straight gauges.
+        for x in (0, WIDTH - layout.wall):
+            side = block(x, 10, 0, layout.wall, layout.depth - 20, HEIGHT)
+            check(abs(e.volume(cut(side, parts["01_base"]))) < 1e-5, "Sidewall thickness")
     for x in TIE_X:
-        tie = block(x - 9, TIE_Y - 1.25, REAR_SKIN + 0.2, 18, 2.5, 1.2)
+        tie = block(x - 9, TIE_Y - 1.25, layout.skin + 0.2, 18, 2.5, 1.2)
         e.ensure_clear({"base": parts["01_base"], "tie": tie})
     e.panel_checks(parts)
     return boards
@@ -270,17 +298,17 @@ def build(layout=STANDARD):
             wire_exit_mm=e.XH_WIRES,
         ),
         size_mm=(
-            WIDTH + 2 * max(FLANGE, layout.ear_x),
-            layout.depth + 2 * max(FLANGE, layout.ear_y),
-            OUTER_Z,
+            WIDTH + 2 * max(layout.flange, layout.ear_x),
+            layout.depth + 2 * max(layout.flange, layout.ear_y),
+            layout.lid_z,
         ),
         lug_xy_mm=layout.lugs,
         lid_xy_mm=layout.pads,
-        wall_mm=WALL,
-        face_mm=SKIN,
+        wall_mm=layout.wall,
+        face_mm=layout.skin,
         keeper_gap_mm=e.KEEPER_GAP,
         open_back=False,
-        rear_skin_mm=REAR_SKIN,
+        rear_skin_mm=layout.skin,
         tie_centres_x_mm=TIE_X,
         physical_fit="unverified",
         checked=[
@@ -298,24 +326,29 @@ def build(layout=STANDARD):
         view=dict(
             ear=layout.ear_y,
             ear_x=layout.ear_x,
-            flange=FLANGE,
-            y_max=layout.depth + FLANGE,
-            z_max=OUTER_Z,
-            engraving_z=OUTER_Z - ENGRAVE,
+            flange=layout.flange,
+            y_max=layout.depth + layout.flange,
+            z_max=layout.lid_z,
+            engraving_z=layout.lid_z - ENGRAVE,
             title="单盘版 · 一体背板" if layout.ear_x else "快打版 · 一体背板",
         ),
     )
+    if layout == REINFORCED:
+        report["view"]["title"] = "单盘加强版"
+        report["fit_section_z_mm"] = 1.5
+        report["screw_pad_mm"] = layout.skin + PAD_DEPTH
+        report["skirt_mm"] = round(layout.flange - 0.4, 2)
     if layout.ear_x:
         report["boards"]["03_GK21"]["front_cable_limit_mm"] = dict(y_end=39, z_max=24)
         plate(
             "01_single",
-            POSITIONS,
+            layout.positions,
             directory=layout.out,
             bed=256,
             margin=4,
             rotate_z={"print/03_panel"},
         )
-        report["plate"] = dict(bed_mm=256, positions=POSITIONS, rotate_90=["print/03_panel"])
+        report["plate"] = dict(bed_mm=256, positions=layout.positions, rotate_90=["print/03_panel"])
     else:
         plate("01_base", [("print/01_base", 10, 29)], directory=layout.out)
         plate(
@@ -331,5 +364,8 @@ def build(layout=STANDARD):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--one-plate", action="store_true", help="V3.8 for 256 mm beds")
-    build(SINGLE if parser.parse_args().one_plate else STANDARD)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--one-plate", action="store_true", help="V3.8 for 256 mm beds")
+    mode.add_argument("--reinforced", action="store_true", help="V3.9 reinforced single plate")
+    args = parser.parse_args()
+    build(REINFORCED if args.reinforced else SINGLE if args.one_plate else STANDARD)

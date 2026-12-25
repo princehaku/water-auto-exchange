@@ -20,13 +20,16 @@ FONT = Path(os.environ.get("FIT_FONT_DIR", ROOT / "build/font"))
 NAVY, TEAL, ORANGE = "#193443", "#007661", "#A04519"
 
 
-def make(one_plate=False):
+def make(one_plate=False, *, reinforced=False):
     directory = ROOT / "build/water-case-v3.8-lite" if one_plate else OUT
+    if reinforced:
+        one_plate = True
+        directory = ROOT / "build/water-case-v3.9-lite"
     data = json.loads((directory / "checks.json").read_text(encoding="utf8"))
     mesh = trimesh.load_mesh(directory / "print/01_base.stl")
     # First draw the continuous back, then the reinforcement above it.
     back = mesh.section([0, 0, 1], [0, 0, data["rear_skin_mm"] / 2])
-    section = mesh.section([0, 0, 1], [0, 0, 1.0])
+    section = mesh.section([0, 0, 1], [0, 0, data.get("fit_section_z_mm", 1.0)])
     width, depth = (228, 119) if one_plate else (200, 162)
     assert abs(mesh.extents[0] - width) < 0.01 and abs(mesh.extents[1] - depth) < 0.01
     ear_x, ear_y = data["view"].get("ear_x", 0), data["view"]["ear"]
@@ -139,5 +142,8 @@ def make(one_plate=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--one-plate", action="store_true", help="Use the V3.8 single-plate model")
-    make(parser.parse_args().one_plate)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--one-plate", action="store_true", help="Use the V3.8 single-plate model")
+    mode.add_argument("--reinforced", action="store_true", help="Use the V3.9 reinforced model")
+    args = parser.parse_args()
+    make(args.one_plate, reinforced=args.reinforced)

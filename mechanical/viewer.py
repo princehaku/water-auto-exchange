@@ -514,6 +514,9 @@ function start(){
       "厚度暂按背部高 "+mag.trial_back[1]+" mm 预览，外形和螺丝为示意。":
       valveFocus()?"XH 卡槽宽 × 深 "+info.xh.wing_slot_width_depth_mm.join(" × ")+" mm。母头侧翼落在线板槽内，由上板一体压条限位。线色仅示意。":
       focus>=0?"DC 母座从线板正面装入，螺母在背面。安装孔暂按 Ø"+info.bores[focus]+" mm，请核对实物螺纹和法兰。":
+      printing&&info.screw_pad_mm?"背板、侧壁和上盖均为 "+rearSkin+" mm。已有 V3.8 线板可直接沿用。":
+      mode==="closed"&&info.screw_pad_mm?"上盖厚 "+info.face_mm+" mm，盖沿厚 "+info.skirt_mm+" mm。四角承压处厚 "+info.screw_pad_mm+" mm，使用四颗 Ø3 × 12 mm 塑料用盘头自攻螺丝。":
+      mode==="open"&&info.screw_pad_mm?"底壳侧壁厚 "+info.wall_mm+" mm，背板厚 "+rearSkin+" mm。五处扎带从盒内侧穿入，挂耳孔距 214 × 80 mm。":
       printing?"三件按原尺寸平放，线板转 90°。点击接口可看装配细节。":
       mode==="back"?"背板与下壳一体打印，连续厚度 "+rearSkin+" mm。四个长孔都在外侧挂耳上。":
       mode==="open"&&rearSkin?"一体背板厚 "+rearSkin+" mm。四条安装带支撑两块电路板，接口后方的五个扎带座从侧面穿带。":
@@ -629,6 +632,9 @@ def render(directory=OUT):
         )
     }
     info["rear_skin_mm"] = checks.get("rear_skin_mm")
+    if "screw_pad_mm" in checks:
+        for key in ("screw_pad_mm", "face_mm", "wall_mm", "skirt_mm"):
+            info[key] = checks[key]
     if "plate" in checks:
         info["plate"] = checks["plate"]
     view = checks.get("view", V35)

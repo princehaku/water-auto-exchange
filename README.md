@@ -1,5 +1,7 @@
 # Air724UG 自动换水
 
+[WaterAE V4.0 单盘版](mechanical/TWO_MM.md) 的背板、侧壁、上盖和盖沿均为 2 mm。X2D 普通 PETG 切片预计整套约 5 小时 6 分，复用 V3.8 或 V3.9 线板时约 4 小时 42 分。
+
 [WaterAE V3.9 单盘加强版](mechanical/REINFORCED.md) 将背板、上盖和侧壁加厚至 1.32 mm，保留 V3.8 接口和挂耳孔位。X2D 普通 PETG 切片预计整套 3 小时 47 分，复用 V3.8 线板时约 3 小时 27 分。
 
 [WaterAE V3.8 Lite 单盘版](mechanical/SINGLE.md) 将三件平放在 X2D 的同一张打印板上，普通 PETG 切片预计 2 小时 55 分，约 102.7 g。完整背板和线板保留，挂耳改到左右，孔距调整为 214 × 80 mm。

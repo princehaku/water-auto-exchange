@@ -20,11 +20,14 @@ FONT = Path(os.environ.get("FIT_FONT_DIR", ROOT / "build/font"))
 NAVY, TEAL, ORANGE = "#193443", "#007661", "#A04519"
 
 
-def make(one_plate=False, *, reinforced=False):
+def make(one_plate=False, *, reinforced=False, two_mm=False):
     directory = ROOT / "build/water-case-v3.8-lite" if one_plate else OUT
     if reinforced:
         one_plate = True
         directory = ROOT / "build/water-case-v3.9-lite"
+    if two_mm:
+        one_plate = True
+        directory = ROOT / "build/water-case-v4.0-lite"
     data = json.loads((directory / "checks.json").read_text(encoding="utf8"))
     mesh = trimesh.load_mesh(directory / "print/01_base.stl")
     # First draw the continuous back, then the reinforcement above it.
@@ -145,5 +148,6 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--one-plate", action="store_true", help="Use the V3.8 single-plate model")
     mode.add_argument("--reinforced", action="store_true", help="Use the V3.9 reinforced model")
+    mode.add_argument("--two-mm", action="store_true", help="Use the V4.0 2 mm model")
     args = parser.parse_args()
-    make(args.one_plate, reinforced=args.reinforced)
+    make(args.one_plate, reinforced=args.reinforced, two_mm=args.two_mm)

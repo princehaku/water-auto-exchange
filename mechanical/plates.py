@@ -33,7 +33,7 @@ def placed_mesh(directory, part, x, y, rotate_z):
     return mesh
 
 
-def plate(name, positions, *, directory=OUT, bed=220, margin=6, rotate_z=()):
+def plate(name, positions, *, directory=OUT, bed=220, margin=6, gap=5, rotate_z=()):
     # All transforms are baked into coordinates, including both distinct inserts.
     root = ET.Element("model", unit="millimeter", xmlns=CORE)
     ET.SubElement(root, "metadata", name="Title").text = "WaterAE " + name
@@ -84,7 +84,7 @@ def plate(name, positions, *, directory=OUT, bed=220, margin=6, rotate_z=()):
     if items.MoveNext():
         raise ValueError(f"Extra build item in {name}")
     for a, b in combinations(meshes, 2):
-        assert np.any(a.bounds[1] + 5 <= b.bounds[0]) or np.any(b.bounds[1] + 5 <= a.bounds[0])
+        assert np.any(a.bounds[1] + gap <= b.bounds[0]) or np.any(b.bounds[1] + gap <= a.bounds[0])
     print(name, len(meshes), "verified")
 
 
